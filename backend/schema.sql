@@ -1,274 +1,344 @@
 -- ============================================================================
--- Academic Library Management System (Enterprise Grade with Barcode Support)
--- Database Engine: MySQL 8.0+
--- Security & Integrity Standard: High-Security Prepared Schema
--- Character Set: utf8mb4 (Full Unicode Support)
+-- منظومة المكتبة الأكاديمية - جامعة الزنتان كلية العلوم
+-- نسخة مطوّرة: بطاقات QR للأعضاء + الصلاحيات + سجل التدقيق + الأمان
+-- يتطلب MySQL 8.0.16+ (أو MariaDB 10.4+) لدعم قيود CHECK
 -- ============================================================================
 
-DROP DATABASE IF EXISTS AcademicLibrary;
-CREATE DATABASE AcademicLibrary
-    CHARACTER SET utf8mb4
-    COLLATE utf8mb4_unicode_ci;
-
+CREATE DATABASE IF NOT EXISTS AcademicLibrary CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
 USE AcademicLibrary;
 
--- ============================================================================
--- 1. CORE ROLES & PERMISSIONS (RBAC)
--- ============================================================================
+-- ----------------------------------------------------------------------------
+-- 1) الأدوار (الصلاحيات تُطبَّق في الخادم بحسب هذا الجدول)
+--    Admin     : كل الصلاحيات + الاطلاع على الطلبة والموظفين وبطاقات QR + إنشاء حسابات الموظفين + سجل التدقيق
+--    Librarian : (واجهة الموظف) إضافة/تعديل الكتب والمشاريع والأنشطة وفق جدول RolePermissions
+--                ولا يرى قائمة الطلبة أو الموظفين أو بطاقات QR (للمدير فقط)
+--    Student   : تصفح، تنزيل، بطاقة QR خاصة، رفع (بانتظار الموافقة)
+-- ----------------------------------------------------------------------------
 CREATE TABLE Roles (
     RoleID INT AUTO_INCREMENT PRIMARY KEY,
     RoleName VARCHAR(50) NOT NULL UNIQUE,
     Description VARCHAR(255)
 ) ENGINE=InnoDB;
 
--- ============================================================================
--- 2. USERS & SECURITY AUTHENTICATION
--- ============================================================================
 CREATE TABLE Users (
     UserID INT AUTO_INCREMENT PRIMARY KEY,
-    Username VARCHAR(100) NOT NULL UNIQUE,
+    Username VARCHAR(100) NOT NULL,                 -- اسم العرض (قد يتكرر)، الدخول يتم بالبريد
     PasswordHash VARCHAR(255) NOT NULL,
-    Email VARCHAR(255) UNIQUE,
+    Email VARCHAR(255) NOT NULL UNIQUE,
     RoleID INT NOT NULL,
-    CreatedAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    UpdatedAt TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CreatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     IsActive BOOLEAN NOT NULL DEFAULT TRUE,
-    FailedLoginAttempts TINYINT UNSIGNED NOT NULL DEFAULT 0,
-    AccountLockedUntil DATETIME NULL,
-    CONSTRAINT fk_users_roles
-        FOREIGN KEY (RoleID) REFERENCES Roles(RoleID)
-        ON UPDATE CASCADE ON DELETE RESTRICT
+    FailedLogins INT NOT NULL DEFAULT 0,            -- حماية من تخمين كلمات المرور
+    LockedUntil DATETIME NULL,
+    LastLoginAt DATETIME NULL,
+    QrToken VARCHAR(64) NULL UNIQUE,                -- سرّ بطاقة QR الخاصة بالعضو
+    AvatarUrl TEXT NULL,                              -- صورة شخصية اختيارية للعضو
+    CONSTRAINT fk_users_roles FOREIGN KEY (RoleID) REFERENCES Roles(RoleID),
+    CONSTRAINT chk_users_email CHECK (Email LIKE '%_@_%._%'),
+    INDEX idx_users_role (RoleID)
 ) ENGINE=InnoDB;
 
--- ============================================================================
--- 3. USER PROFILE TABLES (1:1 Relationships)
--- ============================================================================
-CREATE TABLE Students (
-    StudentID INT AUTO_INCREMENT PRIMARY KEY,
-    UserID INT NOT NULL UNIQUE,
-    StudentCardNo VARCHAR(50) NOT NULL UNIQUE,
-    Faculty VARCHAR(150),
-    AcademicYear VARCHAR(30),
-    CONSTRAINT fk_students_users
-        FOREIGN KEY (UserID) REFERENCES Users(UserID)
-        ON UPDATE CASCADE ON DELETE CASCADE
-) ENGINE=InnoDB;
-
-CREATE TABLE Employees (
-    EmployeeID INT AUTO_INCREMENT PRIMARY KEY,
-    UserID INT NOT NULL UNIQUE,
-    Department VARCHAR(100),
-    HireDate DATE,
-    CONSTRAINT fk_employees_users
-        FOREIGN KEY (UserID) REFERENCES Users(UserID)
-        ON UPDATE CASCADE ON DELETE CASCADE
-) ENGINE=InnoDB;
-
--- ============================================================================
--- 4. CATALOG MANAGEMENT (Authors, Categories, Books with Barcode/ISBN support)
--- ============================================================================
-CREATE TABLE Authors (
-    AuthorID INT AUTO_INCREMENT PRIMARY KEY,
-    AuthorName VARCHAR(200) NOT NULL,
-    Biography TEXT
-) ENGINE=InnoDB;
-
+-- ----------------------------------------------------------------------------
+-- 2) أقسام الكتب (يديرها الموظفون، الصورة اختيارية) + الكتب
+-- ----------------------------------------------------------------------------
 CREATE TABLE Categories (
     CategoryID INT AUTO_INCREMENT PRIMARY KEY,
-    CategoryName VARCHAR(100) NOT NULL UNIQUE,
-    ShelfLocation VARCHAR(100)
+    Name VARCHAR(150) NOT NULL UNIQUE,
+    ImageUrl TEXT NULL,
+    SortOrder INT NOT NULL DEFAULT 0,
+    CreatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_cat_order (SortOrder)
 ) ENGINE=InnoDB;
 
 CREATE TABLE Books (
     BookID INT AUTO_INCREMENT PRIMARY KEY,
-    ISBN VARCHAR(50) UNIQUE, -- يدعم الباركود والـ ISBN المعياري
+    ISBN VARCHAR(50) UNIQUE,
     Title VARCHAR(255) NOT NULL,
+    Author VARCHAR(150),
+    Department VARCHAR(150),
     PublicationYear SMALLINT,
-    CategoryID INT,
-    TotalCopies INT NOT NULL DEFAULT 0,
-    AvailableCopies INT NOT NULL DEFAULT 0,
-    CONSTRAINT fk_books_categories
-        FOREIGN KEY (CategoryID) REFERENCES Categories(CategoryID)
-        ON UPDATE CASCADE ON DELETE SET NULL,
-    CONSTRAINT chk_books_copies
-        CHECK (
-            TotalCopies >= 0
-            AND AvailableCopies >= 0
-            AND AvailableCopies <= TotalCopies
-        ),
-    CONSTRAINT chk_books_year
-        CHECK (PublicationYear IS NULL OR PublicationYear BETWEEN 1000 AND 9999)
+    PublicationDate DATE NULL,
+    DownloadsCount INT NOT NULL DEFAULT 0,
+    pdf_url TEXT NULL,
+    image_url TEXT NULL,
+    UploadedBy INT NULL,
+    IsApproved BOOLEAN NOT NULL DEFAULT TRUE,
+    CategoryID INT NULL,
+    IsAvailable BOOLEAN NOT NULL DEFAULT TRUE,        -- الأدمن يجعله غير متاح (معار/قيد الصيانة...)
+    UnavailableNote VARCHAR(255) NULL,                -- سبب عدم التوفر يظهر للطالب
+    CreatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_books_uploader FOREIGN KEY (UploadedBy) REFERENCES Users(UserID) ON DELETE SET NULL,
+    CONSTRAINT fk_books_category FOREIGN KEY (CategoryID) REFERENCES Categories(CategoryID) ON DELETE SET NULL,
+    CONSTRAINT chk_books_downloads CHECK (DownloadsCount >= 0),
+    INDEX idx_books_category (CategoryID),
+    INDEX idx_books_author (Author),
+    INDEX idx_books_dept (Department),
+    INDEX idx_books_title (Title),
+    INDEX idx_books_approved (IsApproved)
 ) ENGINE=InnoDB;
 
-CREATE TABLE Book_Authors (
+CREATE TABLE GraduationProjects (
+    ProjectID INT AUTO_INCREMENT PRIMARY KEY,
+    Title VARCHAR(255) NOT NULL,
+    Department VARCHAR(150),
+    Students VARCHAR(255),
+    Supervisor VARCHAR(150),
+    Year VARCHAR(30),
+    pdf_url TEXT,
+    image_url TEXT,
+    UploadedBy INT NULL,
+    IsApproved BOOLEAN NOT NULL DEFAULT FALSE,
+    CONSTRAINT fk_proj_uploader FOREIGN KEY (UploadedBy) REFERENCES Users(UserID) ON DELETE SET NULL,
+    INDEX idx_proj_dept (Department),
+    INDEX idx_proj_approved (IsApproved)
+) ENGINE=InnoDB;
+
+CREATE TABLE Activities (
+    ActivityID INT AUTO_INCREMENT PRIMARY KEY,
+    Title VARCHAR(255) NOT NULL,
+    Description TEXT,
+    ActivityDate TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    ImageUrl TEXT NULL,
+    Department VARCHAR(150) NULL
+) ENGINE=InnoDB;
+
+CREATE TABLE BookDownloads (
+    DownloadID INT AUTO_INCREMENT PRIMARY KEY,
     BookID INT NOT NULL,
-    AuthorID INT NOT NULL,
-    PRIMARY KEY (BookID, AuthorID),
-    CONSTRAINT fk_bookauthors_books
-        FOREIGN KEY (BookID) REFERENCES Books(BookID)
-        ON UPDATE CASCADE ON DELETE CASCADE,
-    CONSTRAINT fk_bookauthors_authors
-        FOREIGN KEY (AuthorID) REFERENCES Authors(AuthorID)
-        ON UPDATE CASCADE ON DELETE CASCADE
+    BookTitle VARCHAR(255),
+    UserID INT NULL,
+    DownloadedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_dl_user (UserID),
+    INDEX idx_dl_book (BookID)
 ) ENGINE=InnoDB;
 
--- ============================================================================
--- 5. TRANSACTIONAL TABLES (Borrowings, Reservations, Fines)
--- ============================================================================
-CREATE TABLE Borrowings (
-    BorrowID INT AUTO_INCREMENT PRIMARY KEY,
-    BookID INT NOT NULL,
-    UserID INT NOT NULL,
-    EmployeeID INT NOT NULL,
-    BorrowDate DATE NOT NULL,
-    DueDate DATE NOT NULL,
-    ReturnDate DATE,
-    Status VARCHAR(20) NOT NULL DEFAULT 'Borrowed',
-    CONSTRAINT fk_borrowings_books
-        FOREIGN KEY (BookID) REFERENCES Books(BookID)
-        ON UPDATE CASCADE ON DELETE RESTRICT,
-    CONSTRAINT fk_borrowings_borrower
-        FOREIGN KEY (UserID) REFERENCES Users(UserID)
-        ON UPDATE CASCADE ON DELETE RESTRICT,
-    CONSTRAINT fk_borrowings_issuer
-        FOREIGN KEY (EmployeeID) REFERENCES Employees(EmployeeID)
-        ON UPDATE CASCADE ON DELETE RESTRICT,
-    CONSTRAINT chk_borrowing_dates
-        CHECK (
-            DueDate >= BorrowDate
-            AND (ReturnDate IS NULL OR ReturnDate >= BorrowDate)
-        ),
-    CONSTRAINT chk_borrowing_status
-        CHECK (Status IN ('Borrowed', 'Returned', 'Overdue'))
-) ENGINE=InnoDB;
-
-CREATE TABLE Reservations (
-    ReservationID INT AUTO_INCREMENT PRIMARY KEY,
-    BookID INT NOT NULL,
-    UserID INT NOT NULL,
-    ReservationDate TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    Status VARCHAR(20) NOT NULL DEFAULT 'Pending',
-    CONSTRAINT fk_reservations_books
-        FOREIGN KEY (BookID) REFERENCES Books(BookID)
-        ON UPDATE CASCADE ON DELETE RESTRICT,
-    CONSTRAINT fk_reservations_users
-        FOREIGN KEY (UserID) REFERENCES Users(UserID)
-        ON UPDATE CASCADE ON DELETE RESTRICT,
-    CONSTRAINT chk_reservation_status
-        CHECK (Status IN ('Pending', 'Approved', 'Cancelled', 'Fulfilled'))
-) ENGINE=InnoDB;
-
-CREATE TABLE Fines (
-    FineID INT AUTO_INCREMENT PRIMARY KEY,
-    BorrowID INT NOT NULL,
-    Amount DECIMAL(10,2) NOT NULL,
-    Status VARCHAR(20) NOT NULL DEFAULT 'Unpaid',
-    PaymentDate DATE,
-    CONSTRAINT fk_fines_borrowings
-        FOREIGN KEY (BorrowID) REFERENCES Borrowings(BorrowID)
-        ON UPDATE CASCADE ON DELETE RESTRICT,
-    CONSTRAINT chk_fine_amount
-        CHECK (Amount >= 0),
-    CONSTRAINT chk_fine_status
-        CHECK (Status IN ('Unpaid', 'Paid', 'Waived'))
-) ENGINE=InnoDB;
-
--- ============================================================================
--- 6. SYSTEM AUDIT & SECURITY LOGGING
--- ============================================================================
-CREATE TABLE Audit_Logs (
+-- ----------------------------------------------------------------------------
+-- 3) سجل التدقيق (من فعل ماذا ومتى) - مهم للأمان والمتابعة
+-- ----------------------------------------------------------------------------
+CREATE TABLE AuditLog (
     LogID BIGINT AUTO_INCREMENT PRIMARY KEY,
     UserID INT NULL,
-    ActionType VARCHAR(50) NOT NULL,
-    TableName VARCHAR(100) NOT NULL,
-    RecordID INT NULL,
-    OldValues JSON NULL,
-    NewValues JSON NULL,
-    Description TEXT,
-    IPAddress VARCHAR(45) NULL,
-    `Timestamp` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    CONSTRAINT fk_auditlogs_users
-        FOREIGN KEY (UserID) REFERENCES Users(UserID)
-        ON UPDATE CASCADE ON DELETE SET NULL
+    Action VARCHAR(60) NOT NULL,
+    EntityType VARCHAR(40) NULL,
+    EntityID INT NULL,
+    Details VARCHAR(500) NULL,
+    IPAddress VARCHAR(64) NULL,
+    CreatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_audit_user (UserID),
+    INDEX idx_audit_action (Action),
+    INDEX idx_audit_time (CreatedAt)
 ) ENGINE=InnoDB;
 
--- ============================================================================
--- 7. PERFORMANCE & SEARCH OPTIMIZATION INDEXES
--- ============================================================================
-CREATE INDEX idx_books_title ON Books(Title);
-CREATE INDEX idx_books_isbn ON Books(ISBN);
-CREATE INDEX idx_books_category ON Books(CategoryID);
-CREATE INDEX idx_borrowings_user ON Borrowings(UserID);
-CREATE INDEX idx_borrowings_book ON Borrowings(BookID);
-CREATE INDEX idx_borrowings_status_due ON Borrowings(Status, DueDate);
-CREATE INDEX idx_reservations_user ON Reservations(UserID);
-CREATE INDEX idx_reservations_book_status ON Reservations(BookID, Status);
-CREATE INDEX idx_fines_status ON Fines(Status);
-CREATE INDEX idx_auditlogs_user_time ON Audit_Logs(UserID, `Timestamp`);
-CREATE INDEX idx_auditlogs_action ON Audit_Logs(ActionType, TableName);
+-- أكواد التحقق بالبريد (تغيير/استعادة كلمة المرور) - تُخزَّن مشفّرة وتنتهي بعد 10 دقائق
+CREATE TABLE PasswordResets (
+    ResetID INT AUTO_INCREMENT PRIMARY KEY,
+    UserID INT NOT NULL,
+    CodeHash VARCHAR(64) NOT NULL,
+    ExpiresAt DATETIME NOT NULL,
+    Attempts INT NOT NULL DEFAULT 0,
+    Used BOOLEAN NOT NULL DEFAULT FALSE,
+    CreatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_reset_user (UserID)
+) ENGINE=InnoDB;
 
--- ============================================================================
--- 8. AUTOMATIC AUDIT TRIGGERS
--- ============================================================================
-DELIMITER $$
+-- إعدادات النظام (مثل شرط: كتاب مقابل كتاب)
+CREATE TABLE Settings (
+    SettingKey VARCHAR(60) PRIMARY KEY,
+    SettingValue VARCHAR(255) NOT NULL
+) ENGINE=InnoDB;
 
-CREATE TRIGGER trg_audit_users_update
-AFTER UPDATE ON Users
-FOR EACH ROW
-BEGIN
-    INSERT INTO Audit_Logs (
-        UserID, ActionType, TableName, RecordID, OldValues, NewValues, Description
-    )
-    VALUES (
-        NEW.UserID, 'UPDATE', 'Users', NEW.UserID,
-        JSON_OBJECT('Username', OLD.Username, 'Email', OLD.Email, 'RoleID', OLD.RoleID, 'IsActive', OLD.IsActive),
-        JSON_OBJECT('Username', NEW.Username, 'Email', NEW.Email, 'RoleID', NEW.RoleID, 'IsActive', NEW.IsActive),
-        'User profile updated'
-    );
-END$$
+-- بيانات واجهة الضيف والتعريف بالمكتبة التي يديرها مدير النظام
+CREATE TABLE LibraryProfile (
+    ProfileID TINYINT PRIMARY KEY,
+    LibraryTitle VARCHAR(255) NOT NULL DEFAULT 'مكتبة جامعة الزنتان',
+    HeroSubtitle VARCHAR(500) NULL,
+    UniversityAbout TEXT NULL,
+    LibraryAbout TEXT NULL,
+    Mission TEXT NULL,
+    Vision TEXT NULL,
+    WebsiteUrl VARCHAR(500) NULL,
+    UpdatedBy INT NULL,
+    UpdatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
 
-CREATE TRIGGER trg_audit_books_update
-AFTER UPDATE ON Books
-FOR EACH ROW
-BEGIN
-    IF OLD.AvailableCopies <> NEW.AvailableCopies OR OLD.TotalCopies <> NEW.TotalCopies THEN
-        INSERT INTO Audit_Logs (
-            UserID, ActionType, TableName, RecordID, OldValues, NewValues, Description
-        )
-        VALUES (
-            NULL, 'UPDATE', 'Books', NEW.BookID,
-            JSON_OBJECT('TotalCopies', OLD.TotalCopies, 'AvailableCopies', OLD.AvailableCopies),
-            JSON_OBJECT('TotalCopies', NEW.TotalCopies, 'AvailableCopies', NEW.AvailableCopies),
-            CONCAT('Inventory updated for book: ', NEW.Title)
-        );
-    END IF;
-END$$
+INSERT INTO LibraryProfile (ProfileID, LibraryTitle, HeroSubtitle, WebsiteUrl)
+VALUES (1, 'مكتبة جامعة الزنتان', 'كلية العلوم - جامعة الزنتان', 'https://uoz.edu.ly');
 
-DELIMITER ;
+-- ----------------------------------------------------------------------------
+-- 3-ب) جداول الميزات الجديدة: الإشعارات + تقييم الكتب + المفضلة
+-- ----------------------------------------------------------------------------
+CREATE TABLE Notifications (
+    NotificationID INT AUTO_INCREMENT PRIMARY KEY,
+    UserID INT NOT NULL,
+    Title VARCHAR(200) NOT NULL,
+    Body VARCHAR(500) NULL,
+    EntityType VARCHAR(40) NULL,
+    EntityID INT NULL,
+    IsRead BOOLEAN NOT NULL DEFAULT FALSE,
+    CreatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_notif_user (UserID, IsRead)
+) ENGINE=InnoDB;
 
--- ============================================================================
--- 9. INITIAL SEED DATA
--- ============================================================================
+CREATE TABLE BookRatings (
+    RatingID INT AUTO_INCREMENT PRIMARY KEY,
+    BookID INT NOT NULL,
+    UserID INT NOT NULL,
+    Rating TINYINT NOT NULL,
+    CreatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uq_rating (BookID, UserID),
+    INDEX idx_rating_book (BookID),
+    CONSTRAINT chk_rating CHECK (Rating BETWEEN 1 AND 5)
+) ENGINE=InnoDB;
+
+CREATE TABLE Favorites (
+    UserID INT NOT NULL,
+    BookID INT NOT NULL,
+    CreatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (UserID, BookID)
+) ENGINE=InnoDB;
+
+-- طلبات المشاركة في الأنشطة والمسابقات (موافقة الإدارة تُرسل إشعاراً للطالب)
+CREATE TABLE ActivityParticipation (
+    ParticipationID INT AUTO_INCREMENT PRIMARY KEY,
+    ActivityID INT NULL,
+    UserID INT NOT NULL,
+    FullName VARCHAR(150) NOT NULL,
+    Email VARCHAR(255) NULL,
+    Talent VARCHAR(200) NULL,
+    Participation TEXT NULL,
+    ImageUrl TEXT NULL,
+    Status VARCHAR(20) NOT NULL DEFAULT 'Pending',
+    ReviewedBy INT NULL,
+    ReviewedAt DATETIME NULL,
+    CreatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT chk_part_status CHECK (Status IN ('Pending','Approved','Rejected')),
+    INDEX idx_part_user (UserID),
+    INDEX idx_part_status (Status),
+    INDEX idx_part_activity (ActivityID)
+) ENGINE=InnoDB;
+
+-- ----------------------------------------------------------------------------
+-- 3-ب2) واجهة الموظفين: بيانات الموظف الوظيفية + جدول صلاحيات الأدوار
+-- ----------------------------------------------------------------------------
+CREATE TABLE StaffProfiles (
+    UserID INT PRIMARY KEY,
+    JobTitle VARCHAR(120) NULL,
+    Phone VARCHAR(30) NULL,
+    Department VARCHAR(150) NULL,
+    HiredAt DATE NULL,
+    Notes VARCHAR(500) NULL,
+    UpdatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    CONSTRAINT fk_staff_user FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE RolePermissions (
+    RoleID INT NOT NULL,
+    PermKey VARCHAR(60) NOT NULL,          -- مثل books.add / books.edit / projects.add / activities.manage
+    Allowed BOOLEAN NOT NULL DEFAULT TRUE,
+    PRIMARY KEY (RoleID, PermKey),
+    CONSTRAINT fk_roleperm_role FOREIGN KEY (RoleID) REFERENCES Roles(RoleID) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- ----------------------------------------------------------------------------
+-- 3-ج) مفاتيح أجنبية (سلامة البيانات): حذف المستخدم/الكتاب ينظّف السجلات التابعة تلقائياً
+-- ----------------------------------------------------------------------------
+ALTER TABLE BookRatings   ADD CONSTRAINT fk_rate_book  FOREIGN KEY (BookID) REFERENCES Books(BookID) ON DELETE CASCADE,
+                          ADD CONSTRAINT fk_rate_user  FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE CASCADE;
+ALTER TABLE Favorites     ADD CONSTRAINT fk_fav_book   FOREIGN KEY (BookID) REFERENCES Books(BookID) ON DELETE CASCADE,
+                          ADD CONSTRAINT fk_fav_user   FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE CASCADE;
+ALTER TABLE Notifications ADD CONSTRAINT fk_notif_user FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE CASCADE;
+ALTER TABLE PasswordResets ADD CONSTRAINT fk_reset_user FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE CASCADE;
+ALTER TABLE BookDownloads ADD CONSTRAINT fk_dl_user    FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE SET NULL;  -- BookID بلا مفتاح: يبقى السجل التاريخي بعد حذف الكتاب
+ALTER TABLE ActivityParticipation
+    ADD CONSTRAINT fk_part_user     FOREIGN KEY (UserID)     REFERENCES Users(UserID)         ON DELETE CASCADE,
+    ADD CONSTRAINT fk_part_activity FOREIGN KEY (ActivityID) REFERENCES Activities(ActivityID) ON DELETE SET NULL,
+    ADD CONSTRAINT fk_part_reviewer FOREIGN KEY (ReviewedBy) REFERENCES Users(UserID)         ON DELETE SET NULL;
+ALTER TABLE AuditLog      ADD CONSTRAINT fk_audit_user FOREIGN KEY (UserID) REFERENCES Users(UserID) ON DELETE SET NULL;
+ALTER TABLE Activities    ADD INDEX idx_act_date (ActivityDate);
+
+-- ----------------------------------------------------------------------------
+-- 4) بيانات أولية
+-- ----------------------------------------------------------------------------
 INSERT INTO Roles (RoleName, Description) VALUES
-('Admin', 'Administrator with full privileges'),
-('Librarian', 'Staff managing inventory and loans'),
-('Student', 'Academic library customer');
+('Admin', 'مدير النظام'),
+('Librarian', 'أمين المكتبة'),
+('Student', 'طالب');
 
+INSERT INTO Categories (Name, SortOrder) VALUES
+('الروايات والقصص الأدبية', 0),
+('الديانة الإسلامية', 1),
+('التنمية البشرية وتطوير الذات', 2),
+('التاريخ', 3),
+('الفقه الإسلامي', 4),
+('الأدب', 5),
+('تفسير القرآن الكريم', 6),
+('العقيدة الإسلامية', 7),
+('علم الفلسفة والمنطق', 8),
+('الثقافة', 9),
+('سير وتراجم وحياة الأعلام من الناس', 10),
+('السيرة النبوية محمد صلى الله عليه وسلم', 11),
+('علم النفس', 12),
+('الفلسفة الإسلامية', 13),
+('تعليم اللغة الانجليزية English', 14),
+('الأدب العربي', 15),
+('اللغة العربية', 16),
+('علوم القرآن الكريم والسنة النبوية', 17),
+('علوم سياسية وإستراتيجية', 18),
+('التأريخ', 19),
+('التزكية', 20),
+('المصاحف الشريفة', 21),
+('الهندسة', 22),
+('الشعر والشعراء', 23),
+('التربية والتعليم', 24),
+('كتب إسلامية', 25),
+('كتب علمية', 26),
+('علوم الفلك', 27),
+('ثقافة عامة', 28),
+('دراسات عليا', 29),
+('أبحاث علمية', 30),
+('مجلات علمية', 31),
+('أوراق بحثية', 32),
+('المزيد من أقسام الكتب', 33);
+
+INSERT INTO Settings (SettingKey, SettingValue) VALUES ('require_upload_for_download','0');
+
+-- حسابات تجريبية جاهزة (غيّر كلمات المرور بعد أول دخول، ولا تتركها في النسخة النهائية)
+--   الأدمن : admin@zentan.edu.ly   / Admin@12345
+--   الطالب : student@zentan.edu.ly / Student@12345
 INSERT INTO Users (Username, PasswordHash, Email, RoleID) VALUES
-('admin_user', '$2y$10$e.g.samplehashforbcrypt1234567890abcdefghijklmnopqrstuv', 'admin@library.edu', 1),
-('librarian_1', '$2y$10$e.g.samplehashforbcrypt1234567890abcdefghijklmnopqrstuv', 'staff1@library.edu', 2),
-('student_101', '$2y$10$e.g.samplehashforbcrypt1234567890abcdefghijklmnopqrstuv', 'student101@student.edu', 3);
+('مدير النظام', 'pbkdf2:sha256:1000000$03ZVRDWnifWcEZ48$a7baa790a1d536340f8e631e137f89da7a49c1d55cab2c44a3150268cd7135b6', 'admin@zentan.edu.ly', (SELECT RoleID FROM Roles WHERE RoleName='Admin')),
+('طالب تجريبي', 'pbkdf2:sha256:1000000$0Em8y67VMdjEOQC2$c0e322b8ea54081a44bab51b25c9c1c9e31da69b5776dec0133e991c3217b7a1', 'student@zentan.edu.ly', (SELECT RoleID FROM Roles WHERE RoleName='Student'));
 
-INSERT INTO Students (UserID, StudentCardNo, Faculty, AcademicYear) VALUES
-(3, 'CARD-99081', 'Faculty of Engineering', 'Year 3');
+-- حساب موظف تجريبي (واجهة الموظف بالبيج والذهبي) - غيّر كلمة المرور أو احذفه في النسخة النهائية
+--   الموظف : staff@zentan.edu.ly   / Staff@12345
+INSERT INTO Users (Username, PasswordHash, Email, RoleID) VALUES
+('أمين المكتبة التجريبي', 'pbkdf2:sha256:1000000$4TnxvHzhK1TfFYiS$57d4317324525c2e5c200962142cd53c866b9a9cdd3d6d49eaf4b692ea51da4e', 'staff@zentan.edu.ly', (SELECT RoleID FROM Roles WHERE RoleName='Librarian'));
+INSERT INTO StaffProfiles (UserID, JobTitle, Department)
+SELECT UserID, 'أمين مكتبة', 'المكتبة المركزية' FROM Users WHERE Email='staff@zentan.edu.ly';
 
-INSERT INTO Employees (UserID, Department, HireDate) VALUES
-(2, 'Library Circulation Desk', '2024-01-15');
+-- صلاحيات أمين المكتبة الافتراضية (المدير يعدّلها من لوحته)
+INSERT INTO RolePermissions (RoleID, PermKey, Allowed)
+SELECT r.RoleID, p.k, p.a FROM Roles r JOIN (
+    SELECT 'books.add' k, 1 a UNION ALL SELECT 'books.edit', 1 UNION ALL SELECT 'projects.add', 1
+    UNION ALL SELECT 'projects.edit', 1 UNION ALL SELECT 'activities.manage', 1 UNION ALL SELECT 'categories.manage', 1
+    UNION ALL SELECT 'uploads.approve', 1 UNION ALL SELECT 'participation.review', 1
+    UNION ALL SELECT 'items.delete', 0 UNION ALL SELECT 'reports.books', 1
+) p WHERE r.RoleName='Librarian';
 
-INSERT INTO Categories (CategoryName, ShelfLocation) VALUES
-('Computer Science', 'Shelf A-1'),
-('Database Architecture', 'Shelf A-2');
+-- ملاحظة: حساب المدير الأول يُنشأ تلقائياً عند تشغيل app.py من المتغيرات
+--   ADMIN_EMAIL و ADMIN_PASSWORD (لا تُخزَّن كلمات مرور داخل ملف SQL).
 
-INSERT INTO Books (ISBN, Title, PublicationYear, CategoryID, TotalCopies, AvailableCopies) VALUES
-('978-0131103627', 'The C Programming Language', 1988, 1, 5, 5),
-('978-0132145374', 'Fundamentals of Database Systems', 2015, 2, 3, 3);
+-- ----------------------------------------------------------------------------
+-- 5) مستخدم قاعدة بيانات بأقل الصلاحيات (بدلاً من root)
+--    غيّر كلمة المرور ثم ضعها في متغير البيئة DB_PASSWORD
+-- ----------------------------------------------------------------------------
+CREATE USER IF NOT EXISTS 'library_app'@'localhost' IDENTIFIED BY 'ChangeMe_Strong#2026';
+GRANT SELECT, INSERT, UPDATE, DELETE ON AcademicLibrary.* TO 'library_app'@'localhost';
+-- (لا يملك CREATE/DROP/ALTER) ولا يستطيع تعديل بنية القاعدة
+FLUSH PRIVILEGES;
+
+-- ----------------------------------------------------------------------------
+-- 6) كتب المكتبة المركزية (1154 كتاباً من ملف الإكسل) مع القسم المستنتج من رقم ديوي
+--    ملفات PDF تُرفع لاحقاً من لوحة المدير (تعديل الكتاب)
+-- ----------------------------------------------------------------------------
+USE AcademicLibrary;

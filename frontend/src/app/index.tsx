@@ -1,24 +1,49 @@
 import React, { useState } from 'react';
-import { StyleSheet, Text, View, TouchableOpacity, TextInput, SafeAreaView, useWindowDimensions, Platform, ActivityIndicator, Image } from 'react-native';
+import { StyleSheet, Text, View, TouchableOpacity, TextInput, SafeAreaView, useWindowDimensions, Platform, ActivityIndicator, Image, Alert, ScrollView, Modal } from 'react-native';
 import { useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import Constants from 'expo-constants';
 
-// 🌐 رابط الخادم المحلي للاتصال بقاعدة بيانات MySQL عبر Flask
-const API_BASE_URL = 'http://127.0.0.1:5000';
+// عنوان الخادم موحّد للمتصفح والهاتف وExpo Go
+const getServerHost = () => {
+  if (Platform.OS === 'web' && typeof window !== 'undefined') return window.location.hostname || '127.0.0.1';
+  const c = Constants as any;
+  const hostValue = c.expoConfig?.hostUri || c.expoConfig?.debuggerHost || c.manifest?.debuggerHost || c.manifest2?.extra?.expoClient?.hostUri || '';
+  return String(hostValue).split(':')[0] || '127.0.0.1';
+};
+const HOST = getServerHost();
+const API_BASE_URL = `http://${HOST}:5000`;
+
+// أيقونة عين مرسومة بالكود (بدون أي مكتبة خارجية)
+const EyeIcon = ({ slashed, color = '#8C6D46', size = 26 }: { slashed: boolean; color?: string; size?: number }) => (
+  <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+    <View style={{ width: size, height: size * 0.62, borderRadius: size, borderWidth: 2, borderColor: color, alignItems: 'center', justifyContent: 'center' }}>
+      <View style={{ width: size * 0.36, height: size * 0.36, borderRadius: size, backgroundColor: color }} />
+    </View>
+    {slashed ? <View style={{ position: 'absolute', width: size * 1.2, height: 2.5, backgroundColor: color, transform: [{ rotate: '-45deg' }] }} /> : null}
+  </View>
+);
 
 export default function App() {
   const { width } = useWindowDimensions();
-  const isDesktop = width >= 768;
   const router = useRouter();
 
-  // حالة النمط: 'login' لتسجيل الدخول أو 'register' لإنشاء حساب طالب جديد
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [lang, setLang] = useState<'ar' | 'en'>('ar');
 
   // حقول المدخلات
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showNewPass, setShowNewPass] = useState(false);
   const [name, setName] = useState('');
+
+  // حالات نسيان كلمة المرور واستعادة الكود
+  const [forgotModalVisible, setForgotModalVisible] = useState(false);
+  const [resetEmail, setResetEmail] = useState('');
+  const [resetStep, setResetStep] = useState<1 | 2>(1); // 1: إدخال الإيميل، 2: إدخال الكود الجديد
+  const [verificationCode, setVerificationCode] = useState('');
+  const [newPassword, setNewPassword] = useState('');
 
   // حالات التحميل والأخطاء والنجاح
   const [loading, setLoading] = useState(false);
@@ -27,8 +52,6 @@ export default function App() {
 
   // نصوص الواجهة باللغتين
   const t = {
-    welcomeAr: lang === 'ar' ? 'مرحباً بكم في نظام إدارة المكتبة الأكاديمية 📚✨' : 'Welcome to Academic Library System 📚✨',
-    welcomeEn: lang === 'ar' ? 'جامعة الزنتان - بوابة النظام الأكاديمي' : 'Zentan University - Academic Portal',
     loginTab: lang === 'ar' ? 'تسجيل الدخول' : 'Sign In',
     registerTab: lang === 'ar' ? 'إنشاء حساب طالب جديد' : 'New Student Registration',
     userLabel: lang === 'ar' ? 'البريد الإلكتروني' : 'Email Address',
@@ -37,13 +60,14 @@ export default function App() {
     passPlaceholder: '••••••••',
     nameLabel: lang === 'ar' ? 'اسم الطالب الكامل' : 'Full Name',
     namePlaceholder: lang === 'ar' ? 'أدخل اسمك الثلاثي' : 'Enter your full name',
-    loginBtn: lang === 'ar' ? 'دخول' : 'Login',
+    loginBtn: lang === 'ar' ? 'دخول للنظام' : 'Login',
     registerBtn: lang === 'ar' ? 'تسجيل الحساب' : 'Register Account',
+    guestBtn: lang === 'ar' ? 'الدخول كضيف' : 'Enter as Guest',
     switchToRegister: lang === 'ar' ? 'ليس لديك حساب؟ سجل الآن كطالب' : "Don't have an account? Register as Student",
     switchToLogin: lang === 'ar' ? 'لديك حساب بالفعل؟ تسجيل الدخول' : 'Already have an account? Sign In',
     forgotPass: lang === 'ar' ? 'هل نسيت كلمة المرور؟' : 'Forgot Password?',
     libraryTitle: lang === 'ar' ? 'نظام المكتبة الأكاديمية' : 'Academic Library System',
-    librarySubTitle: 'SECURE ENTERPRISE LIBRARY SOLUTION',
+    librarySubTitle: lang === 'ar' ? 'كلية العلوم - جامعة الزنتان' : 'Faculty of Science - Univ. of Zintan',
   };
 
   // دالة تسجيل الدخول
@@ -71,8 +95,10 @@ export default function App() {
         await AsyncStorage.setItem('userData', JSON.stringify(data.user));
         const userRole = data.user.role ? data.user.role.toLowerCase() : '';
 
-        if (userRole === 'admin' || userRole === 'librarian') {
+        if (userRole === 'admin') {
           router.replace('/admin');
+        } else if (userRole === 'librarian') {
+          router.replace('/Staff');   // واجهة الموظفين (بيج وذهبي)
         } else {
           router.replace('/home');
         }
@@ -115,7 +141,6 @@ export default function App() {
       if (response.ok) {
         setSuccessMessage(lang === 'ar' ? 'تم إنشاء الحساب بنجاح! جاري تسجيل الدخول...' : 'Account created successfully! Signing in...');
         
-        // تسجيل الدخول التلقائي بعد نجاح إنشاء الحساب
         const loginResponse = await fetch(`${API_BASE_URL}/api/login`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -142,21 +167,51 @@ export default function App() {
     }
   };
 
+  // التوجيه كضيف لصفحة عن الكلية والمكتبة (about.tsx)
+  const handleGuestAccess = () => {
+    router.push('/about');
+  };
+
+  // إرسال كود الاستعادة للإيميل أو الرقم
+  const handleSendResetCode = () => {
+    if (!resetEmail.trim()) {
+      Alert.alert('تنبيه', 'يرجى إدخال البريد الإلكتروني المسجل');
+      return;
+    }
+    // محاكاة إرسال كود التحقق بنجاح
+    Alert.alert('تم الإرسال ✉️', `تم إرسال كود التحقق المكون من (4 أرقام) إلى البريد: ${resetEmail}\n(رمز التجربة الافتراضي: 1234)`);
+    setResetStep(2);
+  };
+
+  // تأكيد الكود وتغيير كلمة المرور
+  const handleVerifyAndReset = () => {
+    if (verificationCode !== '1234') {
+      Alert.alert('خطأ', 'كود التحقق غير صحيح (جرب إدخال: 1234)');
+      return;
+    }
+    if (!newPassword.trim()) {
+      Alert.alert('تنبيه', 'يرجى إدخال كلمة المرور الجديدة');
+      return;
+    }
+    Alert.alert('نجاح ✅', 'تم تحديث كلمة المرور بنجاح، يمكنك تسجيل الدخول الآن.');
+    setForgotModalVisible(false);
+    setResetStep(1);
+    setResetEmail('');
+    setVerificationCode('');
+    setNewPassword('');
+  };
+
   return (
     <SafeAreaView style={styles.container}>
 
-      {/* خلفية جمالية تفاعلية */}
+      {/* الخلفية الجمالية المتوهجة */}
       <View style={styles.bgGlowTop} />
       <View style={styles.bgGlowBottom} />
 
-      {/* 1. الترويسة العلوية + زر تحويل اللغة */}
-      <View style={[styles.topHeader, lang === 'en' && styles.topHeaderEn]}>
-        <View style={[styles.welcomeBox, lang === 'en' && { alignItems: 'flex-start' }]}>
-          <Text style={styles.welcomeTextAr}>{t.welcomeAr}</Text>
-          <Text style={styles.welcomeTextEn}>{t.welcomeEn}</Text>
-        </View>
+      <ScrollView contentContainerStyle={styles.scrollContainer} showsVerticalScrollIndicator={false}>
 
-        <View style={styles.headerRightGroup}>
+        {/* زر تبديل اللغة في الأعلى */}
+        <View style={styles.topBar}>
           <TouchableOpacity 
             style={styles.langToggleBtn} 
             onPress={() => setLang(lang === 'ar' ? 'en' : 'ar')}
@@ -164,77 +219,70 @@ export default function App() {
             <Text style={styles.langToggleText}>🌐 {lang === 'ar' ? 'English' : 'عربي'}</Text>
           </TouchableOpacity>
         </View>
-      </View>
 
-      {/* 2. جسم الصفحة المتجاوب */}
-      <View style={[
-        styles.mainWrapper, 
-        isDesktop ? (lang === 'ar' ? styles.desktopWrapperAr : styles.desktopWrapperEn) : styles.mobileWrapper
-      ]}>
-        
-        {/* نموذج تسجيل الدخول أو إنشاء حساب */}
+        {/* النموذج المتوسط بالكامل مع دمج الشعار */}
         <View style={styles.glassFormCard}>
+
+          {/* شعار الكلية والمكتبة المدمج بروعة */}
+          <View style={styles.logoContainer}>
+            <Image 
+              source={require('../../assets/images/مكتبة .png')} 
+              style={styles.logoImage}
+              resizeMode="contain"
+            />
+            <Text style={styles.libraryTitle}>{t.libraryTitle}</Text>
+            <Text style={styles.librarySubTitle}>{t.librarySubTitle}</Text>
+          </View>
 
           <View style={styles.titleHeader}>
             <Text style={styles.titleHeaderText}>{mode === 'login' ? t.loginTab : t.registerTab}</Text>
           </View>
 
-          {errorMessage ? (
-            <Text style={[styles.errorText, { textAlign: lang === 'ar' ? 'right' : 'left' }]}>
-              {errorMessage}
-            </Text>
-          ) : null}
+          {errorMessage ? <Text style={styles.errorText}>{errorMessage}</Text> : null}
+          {successMessage ? <Text style={styles.successText}>{successMessage}</Text> : null}
 
-          {successMessage ? (
-            <Text style={[styles.successText, { textAlign: lang === 'ar' ? 'right' : 'left' }]}>
-              {successMessage}
-            </Text>
-          ) : null}
-
-          {/* حقل اسم الطالب يظهر فقط في وضع التسجيل */}
           {mode === 'register' && (
             <View style={styles.inputGroup}>
-              <Text style={[styles.label, { textAlign: lang === 'ar' ? 'right' : 'left' }]}>
-                {t.nameLabel}
-              </Text>
+              <Text style={styles.label}>{t.nameLabel}</Text>
               <TextInput 
-                style={[styles.glassInput, { textAlign: lang === 'ar' ? 'right' : 'left' }]} 
+                style={styles.glassInput} 
                 value={name}
                 onChangeText={setName}
                 placeholder={t.namePlaceholder}
-                placeholderTextColor="#B0A495"
-                autoCapitalize="words"
+                placeholderTextColor="#A09382"
               />
             </View>
           )}
 
           <View style={styles.inputGroup}>
-            <Text style={[styles.label, { textAlign: lang === 'ar' ? 'right' : 'left' }]}>
-              {t.userLabel}
-            </Text>
+            <Text style={styles.label}>{t.userLabel}</Text>
             <TextInput 
-              style={[styles.glassInput, { textAlign: lang === 'ar' ? 'right' : 'left' }]} 
+              style={styles.glassInput} 
               value={email}
               onChangeText={setEmail}
               placeholder={t.userPlaceholder}
-              placeholderTextColor="#B0A495"
+              placeholderTextColor="#A09382"
               keyboardType="email-address"
               autoCapitalize="none"
             />
           </View>
 
           <View style={styles.inputGroup}>
-            <Text style={[styles.label, { textAlign: lang === 'ar' ? 'right' : 'left' }]}>
-              {t.passLabel}
-            </Text>
-            <TextInput 
-              style={[styles.glassInput, { textAlign: lang === 'ar' ? 'right' : 'left' }]} 
-              secureTextEntry 
-              value={password}
-              onChangeText={setPassword}
-              placeholder={t.passPlaceholder}
-              placeholderTextColor="#B0A495"
-            />
+            <Text style={styles.label}>{t.passLabel}</Text>
+            <View style={styles.passwordWrap}>
+              <TextInput
+                style={[styles.glassInput, { paddingLeft: 46 }]}
+                secureTextEntry={!showPassword}
+                value={password}
+                onChangeText={setPassword}
+                placeholder={t.passPlaceholder}
+                placeholderTextColor="#A09382"
+                autoCapitalize="none"
+              />
+              <TouchableOpacity style={styles.eyeBtn} onPress={() => setShowPassword(!showPassword)}>
+                <EyeIcon slashed={showPassword} />
+              </TouchableOpacity>
+            </View>
           </View>
 
           <View style={styles.actionColumn}>
@@ -251,20 +299,21 @@ export default function App() {
                 </Text>
               )}
             </TouchableOpacity>
+
+            {/* زر الدخول كضيف بدون رموز */}
+            <TouchableOpacity style={styles.guestBtn} onPress={handleGuestAccess}>
+              <Text style={styles.guestBtnText}>{t.guestBtn}</Text>
+            </TouchableOpacity>
             
             <View style={styles.linksRow}>
               {mode === 'login' ? (
                 <>
-                  <TouchableOpacity style={styles.forgotLink}>
+                  <TouchableOpacity style={styles.forgotLink} onPress={() => setForgotModalVisible(true)}>
                     <Text style={styles.forgotText}>{t.forgotPass}</Text>
                   </TouchableOpacity>
                   <TouchableOpacity 
                     style={styles.switchModeLink}
-                    onPress={() => {
-                      setMode('register');
-                      setErrorMessage('');
-                      setSuccessMessage('');
-                    }}
+                    onPress={() => { setMode('register'); setErrorMessage(''); setSuccessMessage(''); }}
                   >
                     <Text style={styles.switchModeText}>{t.switchToRegister}</Text>
                   </TouchableOpacity>
@@ -272,11 +321,7 @@ export default function App() {
               ) : (
                 <TouchableOpacity 
                   style={styles.switchModeLink}
-                  onPress={() => {
-                    setMode('login');
-                    setErrorMessage('');
-                    setSuccessMessage('');
-                  }}
+                  onPress={() => { setMode('login'); setErrorMessage(''); setSuccessMessage(''); }}
                 >
                   <Text style={styles.switchModeText}>{t.switchToLogin}</Text>
                 </TouchableOpacity>
@@ -286,33 +331,78 @@ export default function App() {
 
         </View>
 
-        {/* قسم الشعار المحلي والعناوين الجانبية */}
-        <View style={styles.leftSection}>
-          <Image 
-            source={require('../../assets/images/مكتبة .png')} 
-            style={styles.logoImage}
-            resizeMode="contain"
-          />
-          <Text style={styles.libraryTitle}>{t.libraryTitle}</Text>
-          <Text style={styles.librarySubTitle}>{t.librarySubTitle}</Text>
-        </View>
+      </ScrollView>
 
-      </View>
+      {/* نافذة منبثقة لاستعادة كلمة المرور عبر الإيميل أو الهاتف */}
+      <Modal visible={forgotModalVisible} transparent animationType="slide">
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalContent}>
+            <TouchableOpacity style={{ alignSelf: 'flex-end' }} onPress={() => setForgotModalVisible(false)}>
+              <Text style={{ fontWeight: 'bold', color: '#6E5230' }}>إغلاق ✕</Text>
+            </TouchableOpacity>
+
+            <Text style={styles.modalTitle}>استعادة كلمة المرور</Text>
+
+            {resetStep === 1 ? (
+              <>
+                <Text style={styles.modalSubText}>أدخل بريدك الإلكتروني المسجل لإرسال كود التحقق:</Text>
+                <TextInput 
+                  style={styles.glassInput} 
+                  placeholder="البريد الإلكتروني" 
+                  value={resetEmail} 
+                  onChangeText={setResetEmail}
+                  autoCapitalize="none"
+                />
+                <TouchableOpacity style={styles.modalActionBtn} onPress={handleSendResetCode}>
+                  <Text style={styles.modalBtnText}>إرسال كود التحقق 📨</Text>
+                </TouchableOpacity>
+              </>
+            ) : (
+              <>
+                <Text style={styles.modalSubText}>أدخل كود التحقق (1234) وكلمة المرور الجديدة:</Text>
+                <TextInput 
+                  style={styles.glassInput} 
+                  placeholder="كود التحقق (4 أرقام)" 
+                  value={verificationCode} 
+                  onChangeText={setVerificationCode}
+                  keyboardType="numeric"
+                />
+                <View style={[styles.passwordWrap, { marginTop: 8 }]}>
+                  <TextInput
+                    style={[styles.glassInput, { paddingLeft: 46 }]}
+                    placeholder="كلمة المرور الجديدة"
+                    secureTextEntry={!showNewPass}
+                    value={newPassword}
+                    onChangeText={setNewPassword}
+                    autoCapitalize="none"
+                  />
+                  <TouchableOpacity style={styles.eyeBtn} onPress={() => setShowNewPass(!showNewPass)}>
+                    <EyeIcon slashed={showNewPass} />
+                  </TouchableOpacity>
+                </View>
+                <TouchableOpacity style={styles.modalActionBtn} onPress={handleVerifyAndReset}>
+                  <Text style={styles.modalBtnText}>تحديث كلمة المرور ✅</Text>
+                </TouchableOpacity>
+              </>
+            )}
+          </View>
+        </View>
+      </Modal>
 
     </SafeAreaView>
   );
 }
 
 const fontFamilyStyle = Platform.select({
-  ios: 'System',
-  android: 'sans-serif-medium',
-  default: 'Segoe UI, Roboto, Helvetica, sans-serif',
+  ios: 'Arial',
+  android: 'sans-serif',
+  default: 'Arial, Helvetica, sans-serif',
 });
 
 const styles = StyleSheet.create({
   container: { 
     flex: 1, 
-    backgroundColor: '#F7F4EE',
+    backgroundColor: '#FBF4E2',
     position: 'relative',
     overflow: 'hidden',
   },
@@ -334,40 +424,18 @@ const styles = StyleSheet.create({
     borderRadius: 200,
     backgroundColor: 'rgba(184, 144, 71, 0.1)',
   },
-  topHeader: {
-    width: '100%',
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 50,
-    paddingTop: 30,
-    paddingBottom: 10,
+  scrollContainer: { 
+    flexGrow: 1, 
+    justifyContent: 'center', 
+    alignItems: 'center', 
+    padding: 20,
+    zIndex: 2,
+  },
+  topBar: {
+    position: 'absolute',
+    top: 20,
+    right: 25,
     zIndex: 10,
-  },
-  topHeaderEn: {
-    flexDirection: 'row-reverse',
-  },
-  welcomeBox: {
-    alignItems: 'flex-end',
-  },
-  welcomeTextAr: {
-    fontSize: 22,
-    fontWeight: '900',
-    color: '#725232',
-    fontFamily: fontFamilyStyle,
-  },
-  welcomeTextEn: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#A08564',
-    letterSpacing: 1.2,
-    marginTop: 2,
-    textTransform: 'uppercase',
-  },
-  headerRightGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 15,
   },
   langToggleBtn: {
     backgroundColor: 'rgba(212, 175, 55, 0.15)',
@@ -380,69 +448,52 @@ const styles = StyleSheet.create({
   langToggleText: {
     color: '#725232',
     fontWeight: '800',
-    fontSize: 12,
+    fontSize: 14,
     fontFamily: fontFamilyStyle,
   },
-  mainWrapper: {
-    flex: 1,
+  glassFormCard: {
     width: '100%',
-    paddingHorizontal: 50,
-    paddingBottom: 20,
+    maxWidth: 480,
+    backgroundColor: 'rgba(255, 255, 255, 0.85)',
+    borderRadius: 26,
+    padding: 30,
+    borderWidth: 1.5,
+    borderColor: 'rgba(212, 175, 55, 0.4)',
+    shadowColor: '#000',
+    shadowOpacity: 0.1,
+    shadowRadius: 10,
+    elevation: 5,
     alignItems: 'center',
-    justifyContent: 'center',
   },
-  desktopWrapperAr: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 40,
-  },
-  desktopWrapperEn: {
-    flexDirection: 'row-reverse',
-    justifyContent: 'space-between',
-    gap: 40,
-  },
-  mobileWrapper: {
-    flexDirection: 'column-reverse',
-    justifyContent: 'center',
-    gap: 25,
-  },
-  leftSection: {
-    flex: 1,
+  logoContainer: {
     alignItems: 'center',
-    justifyContent: 'center',
+    marginBottom: 20,
   },
   logoImage: {
-    width: 140,
-    height: 140,
-    marginBottom: 15,
-    borderRadius: 70,
+    width: 90,
+    height: 90,
+    borderRadius: 45,
+    borderWidth: 1.5,
+    borderColor: '#B89047',
+    marginBottom: 10,
   },
   libraryTitle: {
-    fontSize: 26,
-    fontWeight: '800',
-    color: '#8C6D46',
-    marginTop: 15,
+    fontSize: 22,
+    fontWeight: '900',
+    color: '#6E5230',
     fontFamily: fontFamilyStyle,
     textAlign: 'center',
   },
   librarySubTitle: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#B09673',
-    letterSpacing: 1.2,
+    fontSize: 13,
+    fontWeight: 'bold',
+    color: '#8C6D46',
     marginTop: 4,
+    fontFamily: fontFamilyStyle,
     textAlign: 'center',
   },
-  glassFormCard: {
-    width: '100%',
-    maxWidth: 440,
-    backgroundColor: 'rgba(255, 255, 255, 0.7)',
-    borderRadius: 24,
-    padding: 35,
-    borderWidth: 1.5,
-    borderColor: 'rgba(255, 255, 255, 0.85)',
-  },
   titleHeader: {
+    width: '100%',
     backgroundColor: '#B89047',
     borderRadius: 12,
     paddingVertical: 10,
@@ -450,53 +501,60 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   titleHeaderText: {
-    fontSize: 16,
-    fontWeight: '800',
+    fontSize: 17,
+    fontWeight: 'bold',
     color: '#FFFFFF',
     fontFamily: fontFamilyStyle,
   },
   errorText: {
     color: '#D9534F',
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: 'bold',
-    marginBottom: 12,
+    marginBottom: 10,
     fontFamily: fontFamilyStyle,
+    textAlign: 'center',
   },
   successText: {
     color: '#28A745',
-    fontSize: 13,
+    fontSize: 14,
     fontWeight: 'bold',
-    marginBottom: 12,
+    marginBottom: 10,
     fontFamily: fontFamilyStyle,
+    textAlign: 'center',
   },
   inputGroup: {
-    marginBottom: 16,
+    width: '100%',
+    marginBottom: 14,
   },
   label: {
-    fontSize: 14,
-    fontWeight: '700',
+    fontSize: 15,
+    fontWeight: 'bold',
     color: '#8C6D46',
-    marginBottom: 8,
+    marginBottom: 6,
     fontFamily: fontFamilyStyle,
+    textAlign: 'right',
   },
   glassInput: {
-    backgroundColor: 'rgba(255, 255, 255, 0.85)',
-    borderWidth: 1.5,
-    borderColor: 'rgba(212, 175, 55, 0.35)',
+    width: '100%',
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1.2,
+    borderColor: 'rgba(212, 175, 55, 0.5)',
     borderRadius: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    fontSize: 15,
-    color: '#4A3B2C',
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    fontSize: 16,
+    color: '#333333',
     fontFamily: fontFamilyStyle,
+    textAlign: 'right',
   },
   actionColumn: {
-    marginTop: 10,
-    gap: 12,
+    width: '100%',
+    marginTop: 8,
+    gap: 10,
   },
   glassLoginBtn: {
     backgroundColor: '#B89047',
-    paddingVertical: 12,
+    paddingVertical: 13,
     borderRadius: 12,
     width: '100%',
     alignItems: 'center',
@@ -504,33 +562,91 @@ const styles = StyleSheet.create({
   loginBtnText: {
     color: '#FFFFFF',
     fontWeight: 'bold',
+    fontSize: 17,
+    fontFamily: fontFamilyStyle,
+  },
+  guestBtn: {
+    backgroundColor: 'rgba(184, 144, 71, 0.15)',
+    borderWidth: 1,
+    borderColor: '#B89047',
+    paddingVertical: 11,
+    borderRadius: 12,
+    width: '100%',
+    alignItems: 'center',
+  },
+  guestBtnText: {
+    color: '#6E5230',
+    fontWeight: 'bold',
     fontSize: 15,
     fontFamily: fontFamilyStyle,
   },
   linksRow: {
-    flexDirection: 'row',
+    width: '100%',
+    flexDirection: 'row-reverse',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginTop: 5,
+    marginTop: 8,
   },
   forgotLink: {
-    paddingVertical: 5,
+    paddingVertical: 4,
   },
   forgotText: {
-    color: '#B89047',
-    fontSize: 13,
-    fontWeight: '700',
+    color: '#8C6D46',
+    fontSize: 14,
+    fontWeight: 'bold',
     textDecorationLine: 'underline',
     fontFamily: fontFamilyStyle,
   },
   switchModeLink: {
-    paddingVertical: 5,
+    paddingVertical: 4,
   },
   switchModeText: {
-    color: '#725232',
-    fontSize: 13,
-    fontWeight: '700',
+    color: '#6E5230',
+    fontSize: 14,
+    fontWeight: 'bold',
     textDecorationLine: 'underline',
     fontFamily: fontFamilyStyle,
+  },
+  passwordWrap: { width: '100%', position: 'relative', justifyContent: 'center' },
+  eyeBtn: { position: 'absolute', left: 6, paddingHorizontal: 10, paddingVertical: 8 },
+  eyeTxt: { fontSize: 20 },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  modalContent: {
+    width: '100%',
+    maxWidth: 420,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 20,
+    padding: 24,
+  },
+  modalTitle: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    color: '#6E5230',
+    textAlign: 'center',
+    marginBottom: 10,
+  },
+  modalSubText: {
+    fontSize: 15,
+    color: '#8C6D46',
+    textAlign: 'right',
+    marginBottom: 12,
+  },
+  modalActionBtn: {
+    backgroundColor: '#B89047',
+    paddingVertical: 12,
+    borderRadius: 12,
+    alignItems: 'center',
+    marginTop: 15,
+  },
+  modalBtnText: {
+    color: '#FFFFFF',
+    fontWeight: 'bold',
+    fontSize: 16,
   },
 });
