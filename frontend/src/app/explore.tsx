@@ -41,7 +41,7 @@ export default function TabTwoScreen() {
         <ThemedView style={styles.titleContainer}>
           <ThemedText type="subtitle">إدارة النظام الأكاديمي</ThemedText>
           <ThemedText style={styles.centerText} themeColor="textSecondary">
-            نظام إدارة المكتبة والمصادر التعليمية - جامعة الزنتان
+            منظومة إدارة مكتبة جامعة الزنتان
           </ThemedText>
         </ThemedView>
 

@@ -50,7 +50,7 @@ DB_CONFIG = {
 }
 
 # ---------------------------------------------------------------------------
-# إعدادات الاستعارة والأمان
+# إعدادات الأمان
 # ---------------------------------------------------------------------------
 STAFF_ROLES = ('Admin', 'Librarian')
 QR_PREFIX = 'ZNT-LIB:'          # بادئة رمز QR الخاص بالأعضاء
@@ -116,27 +116,6 @@ def ensure_schema():
                 Description TEXT,
                 ActivityDate TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             ) ENGINE=InnoDB""",
-            'GraduationProjects': """CREATE TABLE GraduationProjects (
-                ProjectID INT AUTO_INCREMENT PRIMARY KEY,
-                Title VARCHAR(255) NOT NULL,
-                Department VARCHAR(150),
-                Students VARCHAR(255),
-                Supervisor VARCHAR(150),
-                Year VARCHAR(30),
-                pdf_url TEXT,
-                image_url TEXT,
-                UploadedBy INT NULL,
-                IsApproved BOOLEAN DEFAULT FALSE
-            ) ENGINE=InnoDB""",
-            'BookDownloads': """CREATE TABLE BookDownloads (
-                DownloadID INT AUTO_INCREMENT PRIMARY KEY,
-                BookID INT NOT NULL,
-                BookTitle VARCHAR(255),
-                UserID INT NULL,
-                DownloadedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                INDEX idx_dl_user (UserID),
-                INDEX idx_dl_book (BookID)
-            ) ENGINE=InnoDB""",
             'AuditLog': """CREATE TABLE AuditLog (
                 LogID BIGINT AUTO_INCREMENT PRIMARY KEY,
                 UserID INT NULL,
@@ -179,12 +158,6 @@ def ensure_schema():
                 UNIQUE KEY uq_rating (BookID, UserID),
                 INDEX idx_rating_book (BookID)
             ) ENGINE=InnoDB""",
-            'Favorites': """CREATE TABLE Favorites (
-                UserID INT NOT NULL,
-                BookID INT NOT NULL,
-                CreatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-                PRIMARY KEY (UserID, BookID)
-            ) ENGINE=InnoDB""",
             'Settings': """CREATE TABLE Settings (
                 SettingKey VARCHAR(60) PRIMARY KEY,
                 SettingValue VARCHAR(255) NOT NULL
@@ -208,7 +181,7 @@ def ensure_schema():
             ) ENGINE=InnoDB""",
             'LibraryProfile': """CREATE TABLE LibraryProfile (
                 ProfileID TINYINT PRIMARY KEY,
-                LibraryTitle VARCHAR(255) NOT NULL DEFAULT 'مكتبة جامعة الزنتان',
+                LibraryTitle VARCHAR(255) NOT NULL DEFAULT 'منظومة إدارة المكتبة',
                 HeroSubtitle VARCHAR(500) NULL,
                 UniversityAbout TEXT NULL,
                 LibraryAbout TEXT NULL,
@@ -224,6 +197,17 @@ def ensure_schema():
                 Allowed BOOLEAN NOT NULL DEFAULT TRUE,
                 PRIMARY KEY (RoleID, PermKey),
                 CONSTRAINT fk_roleperm_role FOREIGN KEY (RoleID) REFERENCES Roles(RoleID) ON DELETE CASCADE
+            ) ENGINE=InnoDB""",
+            'GraduationProjects': """CREATE TABLE GraduationProjects (
+                ProjectID INT AUTO_INCREMENT PRIMARY KEY,
+                Title VARCHAR(255) NOT NULL,
+                Department VARCHAR(150) NOT NULL,
+                Students VARCHAR(255) NULL,
+                Supervisor VARCHAR(150) NULL,
+                Year VARCHAR(10) NULL,
+                Location VARCHAR(150) NULL,
+                ImageUrl TEXT NULL,
+                CreatedAt TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             ) ENGINE=InnoDB""",
             'ActivityParticipation': """CREATE TABLE ActivityParticipation (
                 ParticipationID INT AUTO_INCREMENT PRIMARY KEY,
@@ -252,16 +236,15 @@ def ensure_schema():
         needed = {
             'Books': {
                 'Author': 'VARCHAR(150)', 'Department': 'VARCHAR(150)',
-                'PublicationYear': 'SMALLINT', 'PublicationDate': 'DATE NULL', 'DownloadsCount': 'INT DEFAULT 0',
-                'pdf_url': 'TEXT', 'image_url': 'TEXT', 'UploadedBy': 'INT NULL', 'IsApproved': 'BOOLEAN DEFAULT TRUE',
+                'PublicationYear': 'SMALLINT', 'PublicationDate': 'DATE NULL',
+                'image_url': 'TEXT', 'UploadedBy': 'INT NULL', 'IsApproved': 'BOOLEAN DEFAULT TRUE',
                 'CategoryID': 'INT NULL', 'IsAvailable': 'BOOLEAN NOT NULL DEFAULT TRUE', 'UnavailableNote': 'VARCHAR(255) NULL',
             },
-            'GraduationProjects': {
-                'Department': 'VARCHAR(150)', 'Students': 'VARCHAR(255)', 'Supervisor': 'VARCHAR(150)',
-                'Year': 'VARCHAR(30)', 'pdf_url': 'TEXT', 'image_url': 'TEXT', 'UploadedBy': 'INT NULL',
-                'IsApproved': 'BOOLEAN DEFAULT FALSE',
-            },
             'Activities': {'ImageUrl': 'TEXT', 'Department': 'VARCHAR(150)'},
+            'GraduationProjects': {
+                'Students': 'VARCHAR(255) NULL', 'Supervisor': 'VARCHAR(150) NULL', 'Year': 'VARCHAR(10) NULL',
+                'Location': 'VARCHAR(150) NULL', 'ImageUrl': 'TEXT NULL',
+            },
             'Users': {
                 'FailedLogins': 'INT NOT NULL DEFAULT 0', 'LockedUntil': 'DATETIME NULL', 'LastLoginAt': 'DATETIME NULL',
                 'QrToken': 'VARCHAR(64) NULL', 'AvatarUrl': 'TEXT NULL',
@@ -275,6 +258,12 @@ def ensure_schema():
                 if col.lower() not in existing:
                     cur.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
         cur.execute("INSERT IGNORE INTO LibraryProfile (ProfileID) VALUES (1)")
+        # حالة «تم التسليم» لطلبات الطلبة
+        cur.execute("SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=%s AND TABLE_NAME='Submissions' AND COLUMN_NAME='Status'",
+                    (DB_CONFIG['database'],))
+        st = cur.fetchone()
+        if st and 'Delivered' not in str(st[0]):
+            cur.execute("ALTER TABLE Submissions MODIFY Status ENUM('Pending','Approved','Rejected','Delivered') NOT NULL DEFAULT 'Pending'")
         conn.commit()
     except Error as e:
         print(f"تعذر تحديث بنية القاعدة (تأكد من تشغيل schema.sql أو صلاحيات المستخدم): {e}")
@@ -500,13 +489,6 @@ def require_perm(key):
 # ---------------------------------------------------------------------------
 # غلاف الكتاب: تصدير أول صفحة من ملف PDF كصورة (مثل مكتبة نور)
 # ---------------------------------------------------------------------------
-def local_pdf_path(url):
-    """يحوّل رابط /uploads/x.pdf إلى مسار الملف داخل مجلد الرفع (اسم الملف فقط لمنع الخروج من المجلد)."""
-    name = os.path.basename(str(url or '').strip().replace('\\', '/').split('?')[0])
-    if not name.lower().endswith('.pdf'):
-        return None
-    path = os.path.join(UPLOAD_DIR, name)
-    return path if os.path.isfile(path) else None
 
 
 def make_pdf_cover(pdf_path):
@@ -550,16 +532,6 @@ def make_pdf_cover(pdf_path):
     return None
 
 
-def cover_for_pdf_url(pdf_url):
-    path = local_pdf_path(pdf_url)
-    return make_pdf_cover(path) if path else None
-
-
-@app.after_request
-def security_headers(resp):
-    resp.headers['X-Content-Type-Options'] = 'nosniff'
-    resp.headers['Referrer-Policy'] = 'no-referrer'
-    return resp
 
 
 # ---------------------------------------------------------------------------
@@ -567,19 +539,49 @@ def security_headers(resp):
 # ---------------------------------------------------------------------------
 BOOK_SELECT = '''
     SELECT b.BookID AS id, b.ISBN, b.Title, b.Author, b.Department, b.PublicationYear, b.PublicationDate,
-           b.pdf_url, b.image_url, b.IsApproved, b.DownloadsCount, b.UploadedBy AS uploaded_by,
+           b.image_url, b.IsApproved, b.UploadedBy AS uploaded_by,
            b.CategoryID AS category_id, c.Name AS CategoryName,
            b.IsAvailable AS is_available, b.UnavailableNote AS unavailable_note,
+           b.Location AS location, b.OnHold AS on_hold, b.Copies AS copies,
+           (SELECT COUNT(*) FROM Loans l WHERE l.BookID = b.BookID AND l.Status = 'Borrowed') AS borrowed_count,
+           (SELECT COUNT(*) FROM Loans l WHERE l.BookID = b.BookID AND l.Status = 'Reserved') AS reserved_count,
            (SELECT ROUND(AVG(r.Rating), 1) FROM BookRatings r WHERE r.BookID = b.BookID) AS avg_rating,
            (SELECT COUNT(*) FROM BookRatings r WHERE r.BookID = b.BookID) AS ratings_count
-    FROM Books b LEFT JOIN Categories c ON c.CategoryID = b.CategoryID
+    FROM (SELECT * FROM Books WHERE IsArchived=0) b LEFT JOIN Categories c ON c.CategoryID = b.CategoryID
 '''
+
+
+BOOK_SELECT_ADMIN = BOOK_SELECT.replace(
+    "ratings_count\n    FROM (SELECT * FROM Books WHERE IsArchived=0) b LEFT JOIN Categories c ON c.CategoryID = b.CategoryID",
+    "ratings_count,\n           up.Username AS uploader_name, up.AvatarUrl AS uploader_avatar\n"
+    "    FROM (SELECT * FROM Books WHERE IsArchived=0) b LEFT JOIN Categories c ON c.CategoryID = b.CategoryID LEFT JOIN Users up ON up.UserID = b.UploadedBy")
+assert 'uploader_avatar' in BOOK_SELECT_ADMIN
+
+
+def cover_url(book):
+    """الغلاف الأصلي فقط: صورة رفعها الموظف، أو ملف في uploads/original، أو رابط محفوظ في links.json."""
+    current = book.get('image_url') or ''
+    if current and not current.startswith('/uploads/covers/'):
+        return current
+    key = f"{book.get('Title') or ''}|{book.get('Author') or ''}"
+    name = hashlib.md5(key.encode('utf-8')).hexdigest() + '.jpg'
+    folder = os.path.join(UPLOAD_DIR, 'original')
+    if os.path.isfile(os.path.join(folder, name)):
+        return f'/uploads/original/{name}'
+    try:
+        with open(os.path.join(folder, 'links.json'), encoding='utf-8') as f:
+            return json.load(f).get(name)
+    except (OSError, ValueError):
+        return None
 
 
 def decorate_books(rows):
     for b in rows:
+        b['image_url'] = cover_url(b)
         b['is_available'] = bool(b.get('is_available', 1))
-        b['HasPdf'] = bool((b.get('pdf_url') or '').strip()) and b['is_available']
+        # الكتاب يعد مستعاراً عند خروج كل نسخه الورقية
+        b['is_borrowed'] = 0 < b.get('copies', 1) <= b.get('borrowed_count', 0)
+        b['is_reserved'] = b.get('reserved_count', 0) > 0 and b.get('borrowed_count', 0) + b['reserved_count'] >= b.get('copies', 1)
     return rows
 
 
@@ -699,15 +701,27 @@ def update_my_profile():
             return jsonify({"error": "رابط الصورة غير صالح"}), 400
         if len(avatar) > 2000:
             return jsonify({"error": "رابط الصورة طويل جداً"}), 400
+    name = data.get('name')
+    email = data.get('email')
+    if name is not None:
+        name = str(name).strip()
+        if not name or len(name) > 100:
+            return jsonify({"error": "الاسم مطلوب وبحد أقصى 100 حرف"}), 400
+    if email is not None:
+        email = str(email).strip().lower()
+        if len(email) > 255 or '@' not in email or '.' not in email.rsplit('@', 1)[-1]:
+            return jsonify({"error": "البريد الإلكتروني غير صالح"}), 400
     conn, cur = _db()
     if not conn: return jsonify({"error": "خطأ قاعدة البيانات"}), 500
     try:
-        cur.execute("UPDATE Users SET AvatarUrl=%s WHERE UserID=%s", (avatar or None, get_request_user()['id']))
-        audit(cur, get_request_user()['id'], 'UPDATE_AVATAR', 'User', get_request_user()['id'])
+        cur.execute("UPDATE Users SET AvatarUrl=COALESCE(%s, AvatarUrl), Username=COALESCE(%s, Username), Email=COALESCE(%s, Email) WHERE UserID=%s", (avatar, name, email, get_request_user()['id']))
+        audit(cur, get_request_user()['id'], 'UPDATE_PROFILE', 'User', get_request_user()['id'])
         conn.commit()
-        return jsonify({"message": "تم حفظ الصورة الشخصية", "avatar_url": avatar or None}), 200
+        return jsonify({"message": "تم تحديث البيانات الشخصية", "avatar_url": avatar, "name": name, "email": email}), 200
     except Error as e:
         conn.rollback()
+        if getattr(e, 'errno', None) == 1062:
+            return jsonify({"error": "البريد الإلكتروني مستخدم لحساب آخر"}), 400
         return jsonify({"error": str(e)}), 500
     finally:
         cur.close(); conn.close()
@@ -731,7 +745,7 @@ def public_library_profile():
 def update_library_profile():
     data = request.get_json() or {}
     fields = {
-        'library_title': str(data.get('library_title') or 'مكتبة جامعة الزنتان').strip()[:255],
+        'library_title': str(data.get('library_title') or 'منظومة إدارة المكتبة').strip()[:255],
         'hero_subtitle': str(data.get('hero_subtitle') or '').strip()[:500],
         'university_about': str(data.get('university_about') or '').strip(),
         'library_about': str(data.get('library_about') or '').strip(),
@@ -806,7 +820,7 @@ def issue_reset_code(conn, cursor, user_row):
                    (user_row['UserID'], code_hash(user_row['UserID'], code), utcnow() + timedelta(minutes=RESET_TTL_MIN)))
     audit(cursor, user_row['UserID'], 'PASSWORD_CODE_REQUEST', 'User', user_row['UserID'])
     conn.commit()
-    return send_email(user_row['Email'], 'كود التحقق - مكتبة جامعة الزنتان',
+    return send_email(user_row['Email'], 'كود التحقق - منظومة إدارة المكتبة',
                       f"كود التحقق الخاص بك: {code}\nصالح لمدة {RESET_TTL_MIN} دقائق. إن لم تطلبه فتجاهل هذه الرسالة.")
 
 
@@ -912,77 +926,8 @@ def password_reset():
 # ---------------------------------------------------------------------------
 # الإعدادات + رصيد "كتاب مقابل كتاب" (شرط اختياري يفعّله المدير)
 # ---------------------------------------------------------------------------
-SETTING_UPLOAD_RULE = 'require_upload_for_download'
 
 
-def get_setting(cursor, key, default='0'):
-    try:
-        cursor.execute("SELECT SettingValue FROM Settings WHERE SettingKey=%s", (key,))
-        r = cursor.fetchone()
-        if r:
-            return r['SettingValue'] if isinstance(r, dict) else r[0]
-    except Error:
-        pass
-    return default
-
-
-def credits_for(cursor, user_id):
-    """الرصيد = عدد الكتب المعتمدة التي رفعها الطالب - عدد الكتب المختلفة التي نزّلها (بخلاف كتبه)."""
-    cursor.execute("SELECT COUNT(*) AS n FROM Books WHERE UploadedBy=%s AND IsApproved=1", (user_id,))
-    uploaded = cursor.fetchone()['n']
-    cursor.execute("SELECT COUNT(DISTINCT d.BookID) AS n FROM BookDownloads d "
-                   "LEFT JOIN Books b ON b.BookID = d.BookID "
-                   "WHERE d.UserID=%s AND (b.UploadedBy IS NULL OR b.UploadedBy <> %s)", (user_id, user_id))
-    downloaded = cursor.fetchone()['n']
-    return uploaded, downloaded
-
-
-@app.route('/api/settings', methods=['GET'])
-def public_settings():
-    conn = get_db_connection()
-    if not conn: return jsonify({"require_upload_for_download": False}), 200
-    cursor = conn.cursor(dictionary=True)
-    try:
-        return jsonify({"require_upload_for_download": get_setting(cursor, SETTING_UPLOAD_RULE) == '1'}), 200
-    finally:
-        cursor.close(); conn.close()
-
-
-@app.route('/api/admin/settings', methods=['PUT'])
-@require_auth('Admin')
-def admin_settings():
-    on = '1' if (request.get_json() or {}).get('require_upload_for_download') else '0'
-    conn = get_db_connection()
-    if not conn: return jsonify({"error": "خطأ قاعدة البيانات"}), 500
-    cursor = conn.cursor(dictionary=True)
-    try:
-        cursor.execute("INSERT INTO Settings (SettingKey, SettingValue) VALUES (%s,%s) ON DUPLICATE KEY UPDATE SettingValue=VALUES(SettingValue)",
-                       (SETTING_UPLOAD_RULE, on))
-        audit(cursor, get_request_user()['id'], 'SETTING', 'Settings', None, f"{SETTING_UPLOAD_RULE}={on}")
-        conn.commit()
-        return jsonify({"require_upload_for_download": on == '1'}), 200
-    except Error as e:
-        conn.rollback()
-        return jsonify({"error": str(e)}), 500
-    finally:
-        cursor.close(); conn.close()
-
-
-@app.route('/api/me/credits', methods=['GET'])
-@require_auth()
-def my_credits():
-    me = get_request_user()
-    conn = get_db_connection()
-    if not conn: return jsonify({"error": "خطأ قاعدة البيانات"}), 500
-    cursor = conn.cursor(dictionary=True)
-    try:
-        required = get_setting(cursor, SETTING_UPLOAD_RULE) == '1' and not is_staff(me)
-        up, down = credits_for(cursor, me['id'])
-        return jsonify({"required": required, "uploaded": up, "downloaded": down, "remaining": max(up - down, 0)}), 200
-    except Error as e:
-        return jsonify({"error": str(e)}), 500
-    finally:
-        cursor.close(); conn.close()
 
 
 @app.route('/api/logout', methods=['POST'])
@@ -1063,251 +1008,9 @@ def upload_file():
     return jsonify(result), 201
 
 
-@app.route('/uploads/<path:filename>', methods=['GET'])
-def serve_upload(filename):
-    # الصور عامة؛ ملفات الكتب (PDF/DOC) لا تُخدَم إلا بعد تسجيل الدخول وتطبيق شرط "كتاب مقابل كتاب" وحالة التوفر
-    if filename.lower().endswith(('.pdf', '.doc', '.docx')):
-        user = get_request_user()
-        if not user:
-            return jsonify({"error": "يلزم تسجيل الدخول لفتح الملف", "code": "AUTH_REQUIRED"}), 401
-        if not is_staff(user):
-            conn = get_db_connection()
-            if not conn: return jsonify({"error": "خطأ قاعدة البيانات"}), 500
-            cur = conn.cursor(dictionary=True)
-            try:
-                cur.execute("SELECT BookID FROM Books WHERE IsApproved=1 AND pdf_url LIKE %s LIMIT 1",
-                            ('%' + os.path.basename(filename),))
-                row = cur.fetchone()
-                if row:
-                    denial = book_download_denial(cur, row['BookID'], user)
-                    if denial:
-                        return jsonify({"error": denial, "code": "UPLOAD_REQUIRED"}), 403
-            except Error as e:
-                return jsonify({"error": str(e)}), 500
-            finally:
-                cur.close(); conn.close()
-    return send_from_directory(UPLOAD_DIR, filename)
 
 
-def log_download(cursor, book_id, title, user):
-    """يسجّل تنزيل/قراءة الطالب فقط (لا يُحتسب تصفح الموظفين)."""
-    if is_staff(user):
-        return
-    cursor.execute("UPDATE Books SET DownloadsCount = DownloadsCount + 1 WHERE BookID = %s", (book_id,))
-    cursor.execute("INSERT INTO BookDownloads (BookID, BookTitle, UserID) VALUES (%s,%s,%s)",
-                   (book_id, title, user['id'] if user else None))
-
-
-def book_download_denial(cursor, book_id, user):
-    """يعيد رسالة المنع إن كان شرط كتاب مقابل كتاب مفعّلاً ولم يملك الطالب رصيداً."""
-    if not user:
-        return 'يلزم تسجيل الدخول لقراءة أو تنزيل هذا الكتاب'
-    if is_staff(user):
-        return None
-    cursor.execute('SELECT UploadedBy, IsAvailable, UnavailableNote FROM Books WHERE BookID=%s', (book_id,))
-    owner_row = cursor.fetchone()
-    if owner_row and owner_row.get('IsAvailable') is not None and not owner_row['IsAvailable']:
-        return 'هذا الكتاب غير متاح حالياً' + (f": {owner_row['UnavailableNote']}" if owner_row.get('UnavailableNote') else '')
-    if get_setting(cursor, SETTING_UPLOAD_RULE) != '1':
-        return None
-    owner = owner_row['UploadedBy'] if owner_row else None
-    if owner == user['id']:
-        return None
-    cursor.execute('SELECT 1 FROM BookDownloads WHERE BookID=%s AND UserID=%s LIMIT 1', (book_id, user['id']))
-    if cursor.fetchone():
-        return None
-    uploaded, downloaded = credits_for(cursor, user['id'])
-    if uploaded - downloaded <= 0:
-        return 'لتنزيل هذا الكتاب ارفع كتاباً للمكتبة أولاً (كتاب مقابل كتاب) وسيُفعَّل التنزيل بعد موافقة الإدارة'
-    return None
-
-
-@app.route('/api/books/<int:book_id>/access', methods=['GET'])
-@require_auth()
-def book_access(book_id):
-    """يخبر الواجهة هل يستطيع هذا المستخدم القراءة/التنزيل الآن (قبل فتح الملف)."""
-    user = get_request_user()
-    conn = get_db_connection()
-    if not conn: return jsonify({"error": "خطأ قاعدة البيانات"}), 500
-    cursor = conn.cursor(dictionary=True)
-    try:
-        denial = book_download_denial(cursor, book_id, user)
-        return jsonify({"allowed": denial is None, "message": denial or ''}), 200
-    except Error as e:
-        return jsonify({"error": str(e)}), 500
-    finally:
-        cursor.close(); conn.close()
-
-
-@app.route('/api/books/<int:book_id>/download', methods=['POST'])
-def register_book_download(book_id):
-    user = get_request_user()
-    conn = get_db_connection()
-    if not conn: return jsonify({"error": "خطأ قاعدة البيانات"}), 500
-    cursor = conn.cursor(dictionary=True)
-    try:
-        cursor.execute("SELECT Title FROM Books WHERE BookID = %s AND IsApproved = 1", (book_id,))
-        book = cursor.fetchone()
-        if not book:
-            return jsonify({"error": "الكتاب غير موجود"}), 404
-        denial = book_download_denial(cursor, book_id, user)
-        if denial:
-            return jsonify({"error": denial, "code": "UPLOAD_REQUIRED" if user else "AUTH_REQUIRED"}), (403 if user else 401)
-        log_download(cursor, book_id, book['Title'], user)
-        conn.commit()
-        return jsonify({"message": "تم التسجيل"}), 200
-    except Error as e:
-        conn.rollback()
-        return jsonify({"error": str(e)}), 500
-    finally:
-        cursor.close(); conn.close()
-
-
-@app.route('/api/books/<int:book_id>/download-file', methods=['GET'])
-@require_auth()
-def download_book_file(book_id):
-    user = get_request_user()
-    conn = get_db_connection()
-    if not conn: return jsonify({"error": "خطأ قاعدة البيانات"}), 500
-    cursor = conn.cursor(dictionary=True)
-    try:
-        cursor.execute("SELECT Title, pdf_url FROM Books WHERE BookID = %s AND IsApproved = 1", (book_id,))
-        book = cursor.fetchone()
-        if not book or not (book['pdf_url'] or '').strip():
-            return jsonify({"error": "لا يتوفر ملف لهذا الكتاب"}), 404
-        denial = book_download_denial(cursor, book_id, user)
-        if denial:
-            return jsonify({"error": denial, "code": "UPLOAD_REQUIRED" if user else "AUTH_REQUIRED"}), (403 if user else 401)
-        log_download(cursor, book_id, book['Title'], user)
-        conn.commit()
-        url = book['pdf_url'].strip()
-        if re.match(r'^https?://', url, re.I):
-            return redirect(url)
-        name = os.path.basename(url)
-        ext = name.rsplit('.', 1)[-1] if '.' in name else 'pdf'
-        return send_from_directory(UPLOAD_DIR, name, as_attachment=True, download_name=f"{book['Title']}.{ext}")
-    except Error as e:
-        conn.rollback()
-        return jsonify({"error": str(e)}), 500
-    finally:
-        cursor.close(); conn.close()
-
-
-# ---------------------------------------------------------------------------
-# الكتب
-# ---------------------------------------------------------------------------
-@app.route('/api/books', methods=['GET', 'POST'])
-def manage_books():
-    if request.method == 'POST':
-        user = get_request_user()
-        if not user:
-            return jsonify({"error": "يلزم تسجيل الدخول"}), 401
-        staff = has_perm(user, 'books.add')
-
-        data = request.get_json() or {}
-        title = (data.get('title') or '').strip()
-        author = data.get('author')
-        isbn = (data.get('isbn') or '').strip() or None
-        department = data.get('department')
-        pub_year = to_int(data.get('publication_year'), 2026)
-        publication_date = (data.get('publication_date') or '').strip() or None
-        pdf_url = data.get('pdf_url', '')
-        image_url = data.get('image_url', '')
-        category_id = to_int(data.get('category_id'), None)
-        is_available = 0 if (staff and data.get('is_available') is False) else 1
-        unavailable_note = ((data.get('unavailable_note') or '').strip()[:255] or None) if staff else None
-
-        if not title:
-            return jsonify({"error": "عنوان الكتاب مطلوب"}), 400
-        if not (author or '').strip():
-            return jsonify({"error": "المؤلف مطلوب"}), 400
-        if not (pdf_url or '').strip():
-            return jsonify({"error": "ملف PDF مطلوب"}), 400
-        if not (image_url or '').strip() and pdf_url:
-            image_url = cover_for_pdf_url(pdf_url) or ''   # غلاف تلقائي من أول صفحة
-
-        conn = get_db_connection()
-        if not conn: return jsonify({"error": "خطأ قاعدة البيانات"}), 500
-        cursor = conn.cursor(dictionary=True)
-        try:
-            cursor.execute('''
-                INSERT INTO Books (ISBN, Title, Author, Department, PublicationYear, PublicationDate, pdf_url, image_url, UploadedBy, IsApproved,
-                                   CategoryID, IsAvailable, UnavailableNote)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            ''', (isbn, title, author, department, pub_year, publication_date, pdf_url, image_url, user['id'], staff,
-                  category_id, is_available, unavailable_note))
-            audit(cursor, user['id'], 'ADD_BOOK', 'Book', cursor.lastrowid, title)
-            conn.commit()
-            return jsonify({"message": "تمت إضافة الكتاب بنجاح"}), 201
-        except Error as e:
-            conn.rollback()
-            if e.errno == 1062:
-                return jsonify({"error": "رقم ISBN مسجل مسبقاً لكتاب آخر"}), 400
-            return jsonify({"error": str(e)}), 500
-        finally:
-            cursor.close(); conn.close()
-
-    conn = get_db_connection()
-    if not conn: return jsonify({"error": "خطأ قاعدة البيانات"}), 500
-    cursor = conn.cursor(dictionary=True)
-    try:
-        cursor.execute(BOOK_SELECT + ' WHERE b.IsApproved = 1')
-        return jsonify(decorate_books(cursor.fetchall())), 200
-    except Error as e:
-        return jsonify({"error": str(e)}), 500
-    finally:
-        cursor.close(); conn.close()
-
-
-@app.route('/api/books/<int:book_id>', methods=['PUT'])
-@require_perm('books.edit')
-def update_book(book_id):
-    data = request.get_json() or {}
-    if not (data.get('title') or '').strip():
-        return jsonify({"error": "عنوان الكتاب مطلوب"}), 400
-    isbn = (data.get('isbn') or '').strip() or None
-    conn = get_db_connection()
-    if not conn: return jsonify({"error": "خطأ قاعدة البيانات"}), 500
-    cursor = conn.cursor(dictionary=True)
-    try:
-        cursor.execute("SELECT BookID, image_url, pdf_url FROM Books WHERE BookID = %s FOR UPDATE", (book_id,))
-        current = cursor.fetchone()
-        if not current:
-            return jsonify({"error": "الكتاب غير موجود"}), 404
-        if not (data.get('image_url') or '').strip() and not (current.get('image_url') or '').strip():
-            auto = cover_for_pdf_url(data.get('pdf_url') or current.get('pdf_url'))
-            if auto:
-                data['image_url'] = auto
-
-        cursor.execute('''
-            UPDATE Books
-            SET Title=%s, Author=%s, ISBN=%s, Department=%s,
-                PublicationYear=%s, PublicationDate=%s, CategoryID=%s, IsAvailable=%s, UnavailableNote=%s,
-                pdf_url = CASE WHEN %s = '' THEN pdf_url ELSE %s END,
-                image_url = CASE WHEN %s = '' THEN image_url ELSE %s END
-            WHERE BookID=%s
-        ''', (data.get('title'), data.get('author'), isbn, data.get('department'),
-               to_int(data.get('publication_year'), 2026), (data.get('publication_date') or '').strip() or None,
-               to_int(data.get('category_id'), None), 0 if data.get('is_available') is False else 1,
-               ((data.get('unavailable_note') or '').strip()[:255] or None),
-               data.get('pdf_url', ''), data.get('pdf_url', ''),
-               data.get('image_url', ''), data.get('image_url', ''), book_id))
-        audit(cursor, get_request_user()['id'], 'EDIT_BOOK', 'Book', book_id, data.get('title'))
-        conn.commit()
-        return jsonify({"message": "تم تعديل الكتاب بنجاح"}), 200
-    except Error as e:
-        conn.rollback()
-        if e.errno == 1062:
-            return jsonify({"error": "رقم ISBN مسجل مسبقاً لكتاب آخر"}), 400
-        return jsonify({"error": str(e)}), 500
-    finally:
-        cursor.close(); conn.close()
-
-
-# ---------------------------------------------------------------------------
-# رموز QR للأعضاء (طلبة وموظفين) + قائمة الأعضاء + المسح
-# ---------------------------------------------------------------------------
-MEMBER_SELECT = """SELECT u.UserID, u.Username, u.Email, u.IsActive, u.CreatedAt, u.LastLoginAt, u.QrToken, r.RoleName
+MEMBER_SELECT = """SELECT u.UserID, u.Username, u.Email, u.AvatarUrl, u.IsActive, u.CreatedAt, u.LastLoginAt, u.QrToken, r.RoleName
                    FROM Users u JOIN Roles r ON r.RoleID = u.RoleID"""
 
 
@@ -1315,6 +1018,7 @@ def member_dict(r, with_qr=False):
     d = {
         'id': r['UserID'], 'name': r['Username'], 'email': r['Email'], 'role': r['RoleName'],
         'is_active': bool(r['IsActive']),
+        'avatar_url': r.get('AvatarUrl'),
         'created_at': r['CreatedAt'].isoformat() + 'Z' if r.get('CreatedAt') else None,
         'last_login_at': r['LastLoginAt'].isoformat() + 'Z' if r.get('LastLoginAt') else None,
     }
@@ -1420,51 +1124,8 @@ def admin_toggle_member(user_id):
 # ---------------------------------------------------------------------------
 # سجلات التنزيل
 # ---------------------------------------------------------------------------
-@app.route('/api/admin/downloads', methods=['GET'])
-@require_auth('Admin')
-def admin_downloads():
-    conn = get_db_connection()
-    if not conn: return jsonify([]), 500
-    cursor = conn.cursor(dictionary=True)
-    try:
-        cursor.execute('''
-            SELECT d.DownloadID AS id, d.BookID, COALESCE(d.BookTitle, b.Title) AS BookTitle,
-                   d.UserID, u.Username AS StudentName, u.Email AS StudentEmail, d.DownloadedAt
-            FROM BookDownloads d
-            LEFT JOIN Users u ON u.UserID = d.UserID
-            LEFT JOIN Books b ON b.BookID = d.BookID
-            ORDER BY d.DownloadedAt DESC, d.DownloadID DESC
-        ''')
-        return jsonify(cursor.fetchall()), 200
-    except Error as e:
-        return jsonify({"error": str(e)}), 500
-    finally:
-        cursor.close(); conn.close()
 
 
-@app.route('/api/users/<int:user_id>/downloads', methods=['GET'])
-@require_auth()
-def user_downloads(user_id):
-    me = get_request_user()
-    if me['id'] != user_id and not is_staff(me):
-        return jsonify({"error": "ليست لديك صلاحية"}), 403
-    conn = get_db_connection()
-    if not conn: return jsonify([]), 500
-    cursor = conn.cursor(dictionary=True)
-    try:
-        cursor.execute('''
-            SELECT d.DownloadID AS id, d.BookID, COALESCE(d.BookTitle, b.Title) AS BookTitle,
-                   b.Author, b.Department, d.DownloadedAt
-            FROM BookDownloads d
-            LEFT JOIN Books b ON b.BookID = d.BookID
-            WHERE d.UserID = %s
-            ORDER BY d.DownloadedAt DESC, d.DownloadID DESC
-        ''', (user_id,))
-        return jsonify(cursor.fetchall()), 200
-    except Error as e:
-        return jsonify({"error": str(e)}), 500
-    finally:
-        cursor.close(); conn.close()
 
 
 @app.route('/api/admin/books', methods=['GET'])
@@ -1474,7 +1135,7 @@ def admin_get_books():
     if not conn: return jsonify([]), 500
     cursor = conn.cursor(dictionary=True)
     try:
-        cursor.execute(BOOK_SELECT)
+        cursor.execute(BOOK_SELECT_ADMIN + ' ORDER BY b.BookID DESC')
         return jsonify(decorate_books(cursor.fetchall())), 200
     except Error as e:
         return jsonify({"error": str(e)}), 500
@@ -1482,7 +1143,7 @@ def admin_get_books():
         cursor.close(); conn.close()
 
 
-ITEM_TABLES = {'book': ('Books', 'BookID'), 'project': ('GraduationProjects', 'ProjectID')}
+ITEM_TABLES = {'book': ('Books', 'BookID')}
 
 
 @app.route('/api/admin/approve/<string:item_type>/<int:id>', methods=['PUT'])
@@ -1540,102 +1201,17 @@ def admin_delete_item(item_type, id):
 # ---------------------------------------------------------------------------
 # مشاريع التخرج
 # ---------------------------------------------------------------------------
-@app.route('/api/projects', methods=['GET', 'POST'])
-def manage_projects():
-    if request.method == 'POST':
-        user = get_request_user()
-        if not user:
-            return jsonify({"error": "يلزم تسجيل الدخول"}), 401
-        data = request.get_json() or {}
-        if not (data.get('title') or '').strip():
-            return jsonify({"error": "عنوان المشروع مطلوب"}), 400
-        if not (data.get('students') or '').strip():
-            return jsonify({"error": "أسماء الطلبة مطلوبة"}), 400
-        if not (data.get('supervisor') or '').strip():
-            return jsonify({"error": "اسم المشرف مطلوب"}), 400
-        if not (data.get('pdf_url') or '').strip():
-            return jsonify({"error": "ملف PDF مطلوب"}), 400
-        conn = get_db_connection()
-        if not conn: return jsonify({"error": "خطأ قاعدة البيانات"}), 500
-        cursor = conn.cursor(dictionary=True)
-        try:
-            cursor.execute('''
-                INSERT INTO GraduationProjects (Title, Department, Students, Supervisor, Year, pdf_url, image_url, UploadedBy, IsApproved)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
-            ''', (data.get('title'), data.get('department'), data.get('students'), data.get('supervisor'),
-                   str(data.get('year') or '2026'), data.get('pdf_url', ''), data.get('image_url', ''),
-                   user['id'], has_perm(user, 'projects.add')))
-            audit(cursor, user['id'], 'ADD_PROJECT', 'Project', cursor.lastrowid, data.get('title'))
-            conn.commit()
-            return jsonify({"message": "تم رفع المشروع بنجاح"}), 201
-        except Error as e:
-            conn.rollback()
-            return jsonify({"error": str(e)}), 500
-        finally:
-            cursor.close(); conn.close()
-
-    conn = get_db_connection()
-    if not conn: return jsonify({"error": "خطأ قاعدة البيانات"}), 500
-    cursor = conn.cursor(dictionary=True)
-    try:
-        cursor.execute('SELECT ProjectID AS id, Title, Department, Students, Supervisor, Year, pdf_url, image_url, IsApproved FROM GraduationProjects WHERE IsApproved = 1')
-        return jsonify(cursor.fetchall()), 200
-    except Error as e:
-        return jsonify({"error": str(e)}), 500
-    finally:
-        cursor.close(); conn.close()
 
 
-@app.route('/api/projects/<int:project_id>', methods=['PUT'])
-@require_perm('projects.edit')
-def update_project(project_id):
-    data = request.get_json() or {}
-    if not (data.get('title') or '').strip():
-        return jsonify({"error": "عنوان المشروع مطلوب"}), 400
-    conn = get_db_connection()
-    if not conn: return jsonify({"error": "خطأ قاعدة البيانات"}), 500
-    cursor = conn.cursor()
-    try:
-        cursor.execute('''
-            UPDATE GraduationProjects
-            SET Title=%s, Department=%s, Students=%s, Supervisor=%s, Year=%s,
-                pdf_url = CASE WHEN %s = '' THEN pdf_url ELSE %s END,
-                image_url = CASE WHEN %s = '' THEN image_url ELSE %s END
-            WHERE ProjectID=%s
-        ''', (data.get('title'), data.get('department'), data.get('students'), data.get('supervisor'),
-               str(data.get('year') or '2026'),
-               data.get('pdf_url', ''), data.get('pdf_url', ''),
-               data.get('image_url', ''), data.get('image_url', ''), project_id))
-        audit(cursor, get_request_user()['id'], 'EDIT_PROJECT', 'Project', project_id, data.get('title'))
-        conn.commit()
-        return jsonify({"message": "تم تعديل المشروع بنجاح"}), 200
-    except Error as e:
-        conn.rollback()
-        return jsonify({"error": str(e)}), 500
-    finally:
-        cursor.close(); conn.close()
 
 
-@app.route('/api/admin/projects', methods=['GET'])
-@require_auth(*STAFF_ROLES)
-def admin_projects():
-    conn = get_db_connection()
-    if not conn: return jsonify([]), 500
-    cursor = conn.cursor(dictionary=True)
-    try:
-        cursor.execute('SELECT ProjectID AS id, Title, Department, Students, Supervisor, Year, pdf_url, image_url, IsApproved FROM GraduationProjects')
-        return jsonify(cursor.fetchall()), 200
-    except Error as e:
-        return jsonify({"error": str(e)}), 500
-    finally:
-        cursor.close(); conn.close()
 
 
 # ---------------------------------------------------------------------------
 # الأنشطة (القراءة للجميع، الإضافة والحذف للموظفين)
 # ---------------------------------------------------------------------------
 @app.route('/api/activities', methods=['GET', 'POST', 'DELETE'])
-@app.route('/api/activities/<int:activity_id>', methods=['DELETE'])
+@app.route('/api/activities/<int:activity_id>', methods=['DELETE', 'PUT'])
 def manage_activities(activity_id=None):
     user = None
     if request.method != 'GET':
@@ -1649,7 +1225,7 @@ def manage_activities(activity_id=None):
     if not conn: return jsonify({"error": "خطأ قاعدة البيانات"}), 500
     cursor = conn.cursor(dictionary=True)
     try:
-        if request.method == 'POST':
+        if request.method in ('POST', 'PUT'):
             d = request.get_json() or {}
             if not (d.get('title') or '').strip():
                 return jsonify({"error": "عنوان النشاط مطلوب"}), 400
@@ -1660,6 +1236,16 @@ def manage_activities(activity_id=None):
                     when = datetime.strptime(raw_date[:10], '%Y-%m-%d')
                 except ValueError:
                     return jsonify({"error": "صيغة التاريخ يجب أن تكون YYYY-MM-DD"}), 400
+            if request.method == 'PUT':
+                aid = activity_id
+                cursor.execute('SELECT ActivityID FROM Activities WHERE ActivityID=%s', (aid,))
+                if not cursor.fetchone():
+                    return jsonify({"error": "النشاط غير موجود"}), 404
+                cursor.execute('UPDATE Activities SET Title=%s, Description=%s, ActivityDate=COALESCE(%s, ActivityDate), ImageUrl=COALESCE(%s, ImageUrl), Department=%s WHERE ActivityID=%s',
+                               (d.get('title'), d.get('description'), when, d.get('image_url') or None, d.get('department') or None, aid))
+                audit(cursor, user['id'], 'EDIT_ACTIVITY', 'Activity', aid, d.get('title'))
+                conn.commit()
+                return jsonify({"message": "تم تعديل النشاط"}), 200
             cursor.execute('INSERT INTO Activities (Title, Description, ActivityDate, ImageUrl, Department) VALUES (%s, %s, COALESCE(%s, UTC_TIMESTAMP()), %s, %s)',
                            (d.get('title'), d.get('description'), when, d.get('image_url') or None, d.get('department') or None))
             audit(cursor, user['id'], 'ADD_ACTIVITY', 'Activity', cursor.lastrowid, d.get('title'))
@@ -1684,7 +1270,7 @@ def manage_activities(activity_id=None):
         cursor.close(); conn.close()
 
 # ===========================================================================
-# ميزات جديدة: الإشعارات، التقييم والمفضلة، الإحصائيات، سجل التدقيق، التصدير، الباركود
+# الإشعارات، التقييم والمفضلة، الإحصائيات، سجل التدقيق، التصدير، الباركود
 # ===========================================================================
 def _db():
     conn = get_db_connection()
@@ -1740,6 +1326,12 @@ def rate_book(book_id):
         cur.execute("SELECT 1 FROM Books WHERE BookID=%s AND IsApproved=1", (book_id,))
         if not cur.fetchone():
             return jsonify({"error": "الكتاب غير موجود"}), 404
+        if me['role'] == 'Student':
+            cur.execute("SELECT 1 FROM Books b WHERE b.BookID=%s AND NOT EXISTS "
+                        "(SELECT 1 FROM Loans l WHERE l.BookID=b.BookID AND l.UserID=%s AND l.Status IN ('Reserved','Borrowed','Returned'))",
+                        (book_id, me['id']))
+            if cur.fetchone():
+                return jsonify({"error": "يمكنك تقييم الكتاب بعد حجزه"}), 403
         cur.execute("INSERT INTO BookRatings (BookID, UserID, Rating) VALUES (%s,%s,%s) "
                     "ON DUPLICATE KEY UPDATE Rating=VALUES(Rating)", (book_id, me['id'], rating))
         conn.commit()
@@ -1767,55 +1359,11 @@ def my_ratings():
         cur.close(); conn.close()
 
 
-@app.route('/api/me/favorites', methods=['GET'])
-@require_auth()
-def my_favorites():
-    me = get_request_user()
-    conn, cur = _db()
-    if not conn: return jsonify([]), 500
-    try:
-        cur.execute("SELECT BookID FROM Favorites WHERE UserID=%s ORDER BY CreatedAt DESC", (me['id'],))
-        return jsonify([r['BookID'] for r in cur.fetchall()]), 200
-    except Error as e:
-        return jsonify({"error": str(e)}), 500
-    finally:
-        cur.close(); conn.close()
 
 
-@app.route('/api/books/<int:book_id>/favorite', methods=['POST', 'DELETE'])
-@require_auth()
-def toggle_favorite(book_id):
-    me = get_request_user()
-    conn, cur = _db()
-    if not conn: return jsonify({"error": "خطأ قاعدة البيانات"}), 500
-    try:
-        if request.method == 'POST':
-            cur.execute("INSERT IGNORE INTO Favorites (UserID, BookID) VALUES (%s,%s)", (me['id'], book_id))
-        else:
-            cur.execute("DELETE FROM Favorites WHERE UserID=%s AND BookID=%s", (me['id'], book_id))
-        conn.commit()
-        return jsonify({"favorite": request.method == 'POST'}), 200
-    except Error as e:
-        conn.rollback()
-        return jsonify({"error": str(e)}), 500
-    finally:
-        cur.close(); conn.close()
 
 
-# ---------------- الأكثر تنزيلاً + الباركود ----------------
-@app.route('/api/stats/top-books', methods=['GET'])
-def top_books():
-    limit = min(max(to_int(request.args.get('limit'), 10), 1), 50)
-    conn, cur = _db()
-    if not conn: return jsonify([]), 500
-    try:
-        cur.execute(BOOK_SELECT + " WHERE b.IsApproved = 1 AND b.DownloadsCount > 0 "
-                    "ORDER BY b.DownloadsCount DESC, b.BookID DESC LIMIT %s", (limit,))
-        return jsonify(decorate_books(cur.fetchall())), 200
-    except Error as e:
-        return jsonify({"error": str(e)}), 500
-    finally:
-        cur.close(); conn.close()
+# ---------------- الباركود ----------------
 
 
 @app.route('/api/books/barcode/<path:code>', methods=['GET'])
@@ -1842,36 +1390,6 @@ def book_by_barcode(code):
 
 
 # ---------------- إحصائيات لوحة المدير ----------------
-@app.route('/api/admin/stats', methods=['GET'])
-@require_perm('reports.books')
-def admin_stats():
-    conn, cur = _db()
-    if not conn: return jsonify({}), 500
-    try:
-        out = {}
-        cur.execute("SELECT COUNT(*) c FROM Books WHERE IsApproved=1"); out['books'] = cur.fetchone()['c']
-        cur.execute("SELECT COUNT(*) c FROM GraduationProjects WHERE IsApproved=1"); out['projects'] = cur.fetchone()['c']
-        cur.execute("SELECT COUNT(*) c FROM BookDownloads"); out['downloads'] = cur.fetchone()['c']
-        is_admin_user = get_request_user()['role'] == 'Admin'
-        if is_admin_user:
-            cur.execute("SELECT COUNT(*) c FROM Users"); out['members'] = cur.fetchone()['c']
-        cur.execute("""SELECT COALESCE(NULLIF(b.Department,''),'غير محدد') AS department,
-                              COUNT(DISTINCT b.BookID) AS books,
-                              COALESCE(SUM(b.DownloadsCount),0) AS downloads
-                       FROM Books b WHERE b.IsApproved=1 GROUP BY department ORDER BY downloads DESC, books DESC""")
-        out['by_department'] = [{**r, 'downloads': int(r['downloads'])} for r in cur.fetchall()]
-        cur.execute("""SELECT DATE_FORMAT(DownloadedAt,'%Y-%m') AS month, COUNT(*) AS downloads
-                       FROM BookDownloads WHERE DownloadedAt >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 6 MONTH)
-                       GROUP BY month ORDER BY month""")
-        out['by_month'] = cur.fetchall()
-        if is_admin_user:
-            cur.execute("""SELECT r.RoleName AS role, COUNT(*) AS n FROM Users u JOIN Roles r ON r.RoleID=u.RoleID GROUP BY r.RoleName""")
-            out['by_role'] = cur.fetchall()
-        return jsonify(out), 200
-    except Error as e:
-        return jsonify({"error": str(e)}), 500
-    finally:
-        cur.close(); conn.close()
 
 
 # ---------------- سجل التدقيق (للمدير فقط) ----------------
@@ -1906,110 +1424,8 @@ def admin_audit():
 
 
 # ---------------- تصدير التقارير: Excel + صفحة طباعة (PDF) ----------------
-def _export_data(cur, kind):
-    if kind == 'members':
-        cur.execute(MEMBER_SELECT + " ORDER BY u.UserID")
-        rows = cur.fetchall()
-        head = ['#', 'الاسم', 'البريد', 'الدور', 'الحالة', 'تاريخ التسجيل', 'آخر دخول']
-        data = [[r['UserID'], r['Username'], r['Email'], r['RoleName'], 'نشط' if r['IsActive'] else 'معطّل',
-                 str(r['CreatedAt'] or '')[:16], str(r['LastLoginAt'] or '')[:16]] for r in rows]
-        return 'تقرير الأعضاء', head, data
-    if kind == 'staff':
-        cur.execute("""SELECT u.UserID, u.Username, u.Email, r.RoleName, u.IsActive, sp.JobTitle, sp.Phone, sp.Department, u.LastLoginAt
-                       FROM Users u JOIN Roles r ON r.RoleID=u.RoleID LEFT JOIN StaffProfiles sp ON sp.UserID=u.UserID
-                       WHERE r.RoleName IN ('Admin','Librarian') ORDER BY u.UserID""")
-        rows = cur.fetchall()
-        head = ['#', 'الاسم', 'البريد', 'الدور', 'الحالة', 'المسمى الوظيفي', 'الهاتف', 'القسم', 'آخر دخول']
-        data = [[r['UserID'], r['Username'], r['Email'], r['RoleName'], 'نشط' if r['IsActive'] else 'معطّل',
-                 r['JobTitle'] or '', r['Phone'] or '', r['Department'] or '', str(r['LastLoginAt'] or '')[:16]] for r in rows]
-        return 'تقرير الموظفين', head, data
-    if kind == 'downloads':
-        cur.execute('''SELECT d.DownloadID, COALESCE(d.BookTitle, b.Title) AS BookTitle, b.Department,
-                              u.Username, u.Email, d.DownloadedAt
-                       FROM BookDownloads d LEFT JOIN Users u ON u.UserID=d.UserID LEFT JOIN Books b ON b.BookID=d.BookID
-                       ORDER BY d.DownloadedAt DESC, d.DownloadID DESC''')
-        rows = cur.fetchall()
-        head = ['#', 'الكتاب', 'القسم', 'الطالب', 'البريد', 'وقت التنزيل (UTC)']
-        data = [[r['DownloadID'], r['BookTitle'], r['Department'] or '', r['Username'] or '—', r['Email'] or '',
-                 str(r['DownloadedAt'] or '')[:16]] for r in rows]
-        return 'تقرير التنزيلات', head, data
-    if kind == 'books':
-        cur.execute("SELECT BookID, Title, Author, Department, PublicationYear, DownloadsCount FROM Books WHERE IsApproved=1 ORDER BY Department, Title")
-        rows = cur.fetchall()
-        head = ['#', 'العنوان', 'المؤلف', 'القسم', 'السنة', 'التنزيلات']
-        data = [[r['BookID'], r['Title'], r['Author'] or '', r['Department'] or '',
-                 r['PublicationYear'] or '', r['DownloadsCount']] for r in rows]
-        return 'تقرير الكتب', head, data
-    return None, None, None
-
-
-@app.route('/api/admin/export/<string:kind>.<string:fmt>', methods=['GET'])
-@require_auth(*STAFF_ROLES)
-def admin_export(kind, fmt):
-    conn, cur = _db()
-    if not conn: return jsonify({"error": "خطأ قاعدة البيانات"}), 500
-    try:
-        if kind in ('members', 'downloads', 'staff') and get_request_user()['role'] != 'Admin':
-            return jsonify({"error": "هذا التقرير متاح لمدير النظام فقط"}), 403
-        if kind != 'books' and kind not in ('members', 'downloads', 'staff'):
-            return jsonify({"error": "نوع التقرير غير مدعوم"}), 400
-        if kind == 'books' and not has_perm(get_request_user(), 'reports.books'):
-            return jsonify({"error": "ليست لديك صلاحية لتنفيذ هذا الإجراء"}), 403
-        title, head, data = _export_data(cur, kind)
-        if not title or fmt not in ('xlsx', 'html'):
-            return jsonify({"error": "نوع التقرير غير مدعوم"}), 400
-        audit(cur, get_request_user()['id'], 'EXPORT', kind, None, fmt)
-        conn.commit()
-        stamp = utcnow().strftime('%Y-%m-%d')
-        if fmt == 'xlsx':
-            from openpyxl import Workbook
-            from openpyxl.styles import Font, PatternFill, Alignment
-            wb = Workbook(); ws = wb.active; ws.title = title[:30]; ws.sheet_view.rightToLeft = True
-            ws.append(head)
-            for row in data: ws.append(row)
-            for c in ws[1]:
-                c.font = Font(bold=True, color='FFFFFF'); c.fill = PatternFill('solid', fgColor='B8893A')
-                c.alignment = Alignment(horizontal='center')
-            for i, h in enumerate(head, 1):
-                width = max([len(str(h))] + [len(str(r[i - 1])) for r in data[:200]]) + 3
-                ws.column_dimensions[chr(64 + i)].width = min(width, 60)
-            ws.freeze_panes = 'A2'
-            buf = io.BytesIO(); wb.save(buf); buf.seek(0)
-            from flask import send_file
-            return send_file(buf, as_attachment=True, download_name=f"{kind}_{stamp}.xlsx",
-                             mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-        # صفحة جاهزة للطباعة: من المتصفح اختر "حفظ كـ PDF"
-        esc = html_lib.escape
-        th = ''.join(f'<th>{esc(str(h))}</th>' for h in head)
-        trs = ''.join('<tr>' + ''.join(f'<td>{esc(str(c))}</td>' for c in r) + '</tr>' for r in data)
-        page = f"""<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><title>{esc(title)}</title>
-<style>body{{font-family:Cairo,Tahoma,Arial,sans-serif;background:#FBF4E2;color:#5A4824;margin:24px}}
-h1{{color:#8A6A2A;margin:0 0 4px}}p{{margin:0 0 16px;color:#9A8860}}
-table{{border-collapse:collapse;width:100%;background:#fff}}th{{background:#B8893A;color:#fff}}
-th,td{{border:1px solid #E8D5A6;padding:8px 10px;text-align:right;font-size:14px}}tr:nth-child(even) td{{background:#FFF9EA}}
-button{{background:#B8893A;color:#fff;border:0;border-radius:10px;padding:10px 18px;font-size:15px;cursor:pointer;margin-bottom:14px}}
-@media print{{button{{display:none}}body{{background:#fff;margin:0}}}}</style></head><body>
-<button onclick="window.print()">🖨️ طباعة / حفظ كـ PDF</button>
-<h1>{esc(title)} — مكتبة جامعة الزنتان</h1><p>تاريخ التقرير: {stamp} · عدد السجلات: {len(data)}</p>
-<table><thead><tr>{th}</tr></thead><tbody>{trs}</tbody></table></body></html>"""
-        return page, 200, {'Content-Type': 'text/html; charset=utf-8'}
-    except Error as e:
-        return jsonify({"error": str(e)}), 500
-    finally:
-        cur.close(); conn.close()
-
-
-
-# ===========================================================================
-# أقسام الكتب (يديرها الموظفون، والصورة اختيارية)
-# ===========================================================================
 DEFAULT_CATEGORIES = [
-    'الروايات والقصص الأدبية', 'الديانة الإسلامية', 'التنمية البشرية وتطوير الذات', 'التاريخ', 'الفقه الإسلامي', 'الأدب',
-    'تفسير القرآن الكريم', 'العقيدة الإسلامية', 'علم الفلسفة والمنطق', 'الثقافة', 'سير وتراجم وحياة الأعلام من الناس',
-    'السيرة النبوية محمد صلى الله عليه وسلم', 'علم النفس', 'الفلسفة الإسلامية', 'تعليم اللغة الانجليزية English',
-    'الأدب العربي', 'اللغة العربية', 'علوم القرآن الكريم والسنة النبوية', 'علوم سياسية وإستراتيجية', 'التأريخ', 'التزكية',
-    'المصاحف الشريفة', 'الهندسة', 'الشعر والشعراء', 'التربية والتعليم', 'كتب إسلامية', 'كتب علمية', 'علوم الفلك',
-    'ثقافة عامة', 'دراسات عليا', 'أبحاث علمية', 'مجلات علمية', 'أوراق بحثية', 'المزيد من أقسام الكتب',
+    'الجيولوجيا', 'الرياضيات', 'التاريخ', 'الجغرافيا', 'الفيزياء', 'الكيمياء', 'علم البيئة', 'الأحياء', 'التربية الإسلامية', 'اللغة العربية', 'الحاسوب', 'الإحصاء', 'اللغة الإنجليزية',
 ]
 
 
@@ -2035,7 +1451,7 @@ def list_categories():
     if not conn: return jsonify([]), 500
     try:
         cur.execute("""SELECT c.CategoryID AS id, c.Name, c.ImageUrl AS image_url, c.SortOrder,
-                              (SELECT COUNT(*) FROM Books b WHERE b.CategoryID = c.CategoryID AND b.IsApproved = 1) AS books_count
+                              (SELECT COUNT(*) FROM Books b WHERE b.CategoryID = c.CategoryID AND b.IsApproved = 1 AND b.IsArchived = 0) AS books_count
                        FROM Categories c ORDER BY c.SortOrder, c.CategoryID""")
         return jsonify(cur.fetchall()), 200
     except Error as e:
@@ -2137,6 +1553,10 @@ def participate_activity(activity_id):
                     (activity_id, me['id']))
         if cur.fetchone():
             return jsonify({"error": "لديك طلب مشاركة سابق في هذا النشاط"}), 400
+        cur.execute('SELECT 1 FROM Activities a WHERE a.ActivityID=%s AND a.Capacity <= '
+                    '(SELECT COUNT(*) FROM ActivityParticipation x WHERE x.ActivityID=a.ActivityID)', (activity_id,))
+        if cur.fetchall():
+            return jsonify({"error": "اكتملت المقاعد"}), 400
         cur.execute("""INSERT INTO ActivityParticipation (ActivityID, UserID, FullName, Email, Talent, Participation, ImageUrl)
                        VALUES (%s,%s,%s,%s,%s,%s,%s)""",
                     (activity_id, me['id'], (d.get('full_name') or me['name'])[:150], me['email'], talent[:200],
@@ -2159,8 +1579,10 @@ def admin_participation():
     if not conn: return jsonify([]), 500
     try:
         cur.execute("""SELECT p.ParticipationID AS id, p.ActivityID, a.Title AS ActivityTitle, p.UserID, p.FullName, p.Email,
-                              p.Talent, p.Participation, p.ImageUrl AS image_url, p.Status, p.CreatedAt
+                              p.Talent, p.Participation, p.ImageUrl AS image_url, a.ImageUrl AS activity_image, p.Status, p.CreatedAt,
+                              u.AvatarUrl AS user_avatar, u.Username AS user_name
                        FROM ActivityParticipation p LEFT JOIN Activities a ON a.ActivityID = p.ActivityID
+                       LEFT JOIN Users u ON u.UserID = p.UserID
                        ORDER BY p.ParticipationID DESC""")
         return jsonify(serialize(cur.fetchall())), 200
     except Error as e:
@@ -2252,7 +1674,7 @@ def admin_staff_list():
     conn, cur = _db()
     if not conn: return jsonify([]), 500
     try:
-        cur.execute("""SELECT u.UserID, u.Username, u.Email, u.IsActive, u.CreatedAt, u.LastLoginAt, u.QrToken, r.RoleName,
+        cur.execute("""SELECT u.UserID, u.Username, u.Email, u.IsActive, u.CreatedAt, u.LastLoginAt, u.QrToken, u.AvatarUrl, r.RoleName,
                               sp.JobTitle, sp.Phone, sp.Department, sp.HiredAt, sp.Notes,
                               (SELECT COUNT(*) FROM AuditLog a WHERE a.UserID=u.UserID AND a.Action IN
                                  ('ADD_BOOK','EDIT_BOOK','ADD_PROJECT','EDIT_PROJECT','ADD_ACTIVITY','APPROVE','DELETE')
@@ -2346,34 +1768,29 @@ def admin_reset_member_password(user_id):
         cur.close(); conn.close()
 
 
-@app.route('/api/admin/covers/generate', methods=['POST'])
-@require_perm('books.edit')
-def generate_missing_covers():
-    """يولّد أغلفة الكتب التي لها ملف PDF بدون صورة غلاف (دفعة من 100 كتاب في كل نداء)."""
-    conn, cur = _db()
+
+@app.route('/uploads/<path:filename>', methods=['GET'])
+def serve_upload(filename):
+    return send_from_directory(UPLOAD_DIR, filename)
+
+
+@app.route('/api/books', methods=['GET'])
+def manage_books():
+
+    conn = get_db_connection()
     if not conn: return jsonify({"error": "خطأ قاعدة البيانات"}), 500
+    cursor = conn.cursor(dictionary=True)
     try:
-        cur.execute("""SELECT BookID, pdf_url FROM Books
-                       WHERE (image_url IS NULL OR image_url='') AND pdf_url LIKE '%.pdf' LIMIT 100""")
-        rows = cur.fetchall()
-        done = failed = 0
-        for r in rows:
-            cover = cover_for_pdf_url(r['pdf_url'])
-            if cover:
-                cur.execute("UPDATE Books SET image_url=%s WHERE BookID=%s", (cover, r['BookID']))
-                done += 1
-            else:
-                failed += 1
-        cur.execute("""SELECT COUNT(*) AS n FROM Books WHERE (image_url IS NULL OR image_url='') AND pdf_url LIKE '%.pdf'""")
-        remaining = cur.fetchone()['n']
-        audit(cur, get_request_user()['id'], 'GEN_COVERS', 'Book', None, f"ok={done} fail={failed}")
-        conn.commit()
-        return jsonify({"generated": done, "failed": failed, "remaining": remaining}), 200
+        cursor.execute(BOOK_SELECT + ' WHERE b.IsApproved = 1 ORDER BY b.BookID DESC')
+        return jsonify(decorate_books(cursor.fetchall())), 200
     except Error as e:
-        conn.rollback()
         return jsonify({"error": str(e)}), 500
     finally:
-        cur.close(); conn.close()
+        cursor.close(); conn.close()
+
+
+import circulation
+circulation.register(app, globals())
 
 
 if __name__ == '__main__':

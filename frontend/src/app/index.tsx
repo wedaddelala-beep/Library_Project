@@ -1,18 +1,12 @@
+import { SERVER_URL as SHARED_SERVER_URL } from '../lib/server';
 import React, { useState } from 'react';
-import { StyleSheet, Text, View, TouchableOpacity, TextInput, SafeAreaView, useWindowDimensions, Platform, ActivityIndicator, Image, Alert, ScrollView, Modal } from 'react-native';
+import { StyleSheet, View, TouchableOpacity, TextInput, SafeAreaView, useWindowDimensions, Platform, ActivityIndicator, Image, Alert, ScrollView, Modal } from 'react-native';
 import { useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import Constants from 'expo-constants';
+import { Text } from '../lib/gold-ui';
 
 // عنوان الخادم موحّد للمتصفح والهاتف وExpo Go
-const getServerHost = () => {
-  if (Platform.OS === 'web' && typeof window !== 'undefined') return window.location.hostname || '127.0.0.1';
-  const c = Constants as any;
-  const hostValue = c.expoConfig?.hostUri || c.expoConfig?.debuggerHost || c.manifest?.debuggerHost || c.manifest2?.extra?.expoClient?.hostUri || '';
-  return String(hostValue).split(':')[0] || '127.0.0.1';
-};
-const HOST = getServerHost();
-const API_BASE_URL = `http://${HOST}:5000`;
+const API_BASE_URL = SHARED_SERVER_URL;
 
 // أيقونة عين مرسومة بالكود (بدون أي مكتبة خارجية)
 const EyeIcon = ({ slashed, color = '#8C6D46', size = 26 }: { slashed: boolean; color?: string; size?: number }) => (
@@ -67,7 +61,7 @@ export default function App() {
     switchToLogin: lang === 'ar' ? 'لديك حساب بالفعل؟ تسجيل الدخول' : 'Already have an account? Sign In',
     forgotPass: lang === 'ar' ? 'هل نسيت كلمة المرور؟' : 'Forgot Password?',
     libraryTitle: lang === 'ar' ? 'نظام المكتبة الأكاديمية' : 'Academic Library System',
-    librarySubTitle: lang === 'ar' ? 'كلية العلوم - جامعة الزنتان' : 'Faculty of Science - Univ. of Zintan',
+    librarySubTitle: lang === 'ar' ? 'منظومة لإدارة مكتبة كلية العلوم - جامعة الزنتان' : 'Library Management System - Univ. of Zintan',
   };
 
   // دالة تسجيل الدخول
@@ -172,33 +166,52 @@ export default function App() {
     router.push('/about');
   };
 
-  // إرسال كود الاستعادة للإيميل أو الرقم
-  const handleSendResetCode = () => {
-    if (!resetEmail.trim()) {
+  // إرسال كود الاستعادة إلى البريد عبر الخادم (الكود يُولَّد في الخادم ولا يُعرض في التطبيق)
+  const handleSendResetCode = async () => {
+    const email = resetEmail.trim().toLowerCase();
+    if (!email) {
       Alert.alert('تنبيه', 'يرجى إدخال البريد الإلكتروني المسجل');
       return;
     }
-    // محاكاة إرسال كود التحقق بنجاح
-    Alert.alert('تم الإرسال ✉️', `تم إرسال كود التحقق المكون من (4 أرقام) إلى البريد: ${resetEmail}\n(رمز التجربة الافتراضي: 1234)`);
-    setResetStep(2);
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/password/request-code`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { Alert.alert('خطأ', data.error || 'تعذر إرسال الكود، حاول لاحقاً'); return; }
+      Alert.alert('تم ', data.message || 'إن كان البريد مسجلاً فقد أُرسل إليه كود التحقق.');
+      setResetStep(2);
+    } catch (e) {
+      Alert.alert('خطأ', 'تعذر الاتصال بالخادم');
+    }
   };
 
-  // تأكيد الكود وتغيير كلمة المرور
-  const handleVerifyAndReset = () => {
-    if (verificationCode !== '1234') {
-      Alert.alert('خطأ', 'كود التحقق غير صحيح (جرب إدخال: 1234)');
+  // تأكيد الكود وتغيير كلمة المرور عبر الخادم
+  const handleVerifyAndReset = async () => {
+    if (!verificationCode.trim()) {
+      Alert.alert('تنبيه', 'يرجى إدخال كود التحقق المرسل إلى بريدك');
       return;
     }
-    if (!newPassword.trim()) {
-      Alert.alert('تنبيه', 'يرجى إدخال كلمة المرور الجديدة');
+    if (newPassword.length < 8) {
+      Alert.alert('تنبيه', 'كلمة المرور الجديدة يجب ألا تقل عن 8 أحرف');
       return;
     }
-    Alert.alert('نجاح ✅', 'تم تحديث كلمة المرور بنجاح، يمكنك تسجيل الدخول الآن.');
-    setForgotModalVisible(false);
-    setResetStep(1);
-    setResetEmail('');
-    setVerificationCode('');
-    setNewPassword('');
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/password/reset`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: resetEmail.trim().toLowerCase(), code: verificationCode.trim(), new_password: newPassword }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { Alert.alert('خطأ', data.error || 'كود التحقق غير صحيح أو منتهي'); return; }
+      Alert.alert('نجاح ', data.message || 'تم تحديث كلمة المرور، يمكنك تسجيل الدخول الآن.');
+      setForgotModalVisible(false);
+      setResetStep(1);
+      setResetEmail('');
+      setVerificationCode('');
+      setNewPassword('');
+    } catch (e) {
+      Alert.alert('خطأ', 'تعذر الاتصال بالخادم');
+    }
   };
 
   return (
@@ -216,7 +229,7 @@ export default function App() {
             style={styles.langToggleBtn} 
             onPress={() => setLang(lang === 'ar' ? 'en' : 'ar')}
           >
-            <Text style={styles.langToggleText}>🌐 {lang === 'ar' ? 'English' : 'عربي'}</Text>
+            <Text style={styles.langToggleText}>{lang === 'ar' ? 'English' : 'عربي'}</Text>
           </TouchableOpacity>
         </View>
 
@@ -292,7 +305,7 @@ export default function App() {
               disabled={loading}
             >
               {loading ? (
-                <ActivityIndicator color="#FFFFFF" size="small" />
+                <ActivityIndicator color="#FFFDF9" size="small" />
               ) : (
                 <Text style={styles.loginBtnText}>
                   {mode === 'login' ? t.loginBtn : t.registerBtn}
@@ -338,7 +351,7 @@ export default function App() {
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <TouchableOpacity style={{ alignSelf: 'flex-end' }} onPress={() => setForgotModalVisible(false)}>
-              <Text style={{ fontWeight: 'bold', color: '#6E5230' }}>إغلاق ✕</Text>
+              <Text style={{ fontWeight: 'bold', color: '#6E5230' }}>إغلاق </Text>
             </TouchableOpacity>
 
             <Text style={styles.modalTitle}>استعادة كلمة المرور</Text>
@@ -354,15 +367,15 @@ export default function App() {
                   autoCapitalize="none"
                 />
                 <TouchableOpacity style={styles.modalActionBtn} onPress={handleSendResetCode}>
-                  <Text style={styles.modalBtnText}>إرسال كود التحقق 📨</Text>
+                  <Text style={styles.modalBtnText}>إرسال كود التحقق </Text>
                 </TouchableOpacity>
               </>
             ) : (
               <>
-                <Text style={styles.modalSubText}>أدخل كود التحقق (1234) وكلمة المرور الجديدة:</Text>
+                <Text style={styles.modalSubText}>أدخل كود التحقق المرسل إلى بريدك وكلمة المرور الجديدة (8 أحرف على الأقل):</Text>
                 <TextInput 
                   style={styles.glassInput} 
-                  placeholder="كود التحقق (4 أرقام)" 
+                  placeholder="كود التحقق (6 أرقام)" 
                   value={verificationCode} 
                   onChangeText={setVerificationCode}
                   keyboardType="numeric"
@@ -381,7 +394,7 @@ export default function App() {
                   </TouchableOpacity>
                 </View>
                 <TouchableOpacity style={styles.modalActionBtn} onPress={handleVerifyAndReset}>
-                  <Text style={styles.modalBtnText}>تحديث كلمة المرور ✅</Text>
+                  <Text style={styles.modalBtnText}>تحديث كلمة المرور </Text>
                 </TouchableOpacity>
               </>
             )}
@@ -396,13 +409,13 @@ export default function App() {
 const fontFamilyStyle = Platform.select({
   ios: 'Arial',
   android: 'sans-serif',
-  default: 'Arial, Helvetica, sans-serif',
+  default: 'Almarai, Tajawal, Cairo, "Segoe UI", Tahoma, Arial, sans-serif',
 });
 
 const styles = StyleSheet.create({
   container: { 
     flex: 1, 
-    backgroundColor: '#FBF4E2',
+    backgroundColor: '#FFFFFF',
     position: 'relative',
     overflow: 'hidden',
   },
@@ -440,7 +453,7 @@ const styles = StyleSheet.create({
   langToggleBtn: {
     backgroundColor: 'rgba(212, 175, 55, 0.15)',
     borderWidth: 1,
-    borderColor: '#D4AF37',
+    borderColor: '#D6B76D',
     paddingVertical: 6,
     paddingHorizontal: 14,
     borderRadius: 20,
@@ -459,9 +472,9 @@ const styles = StyleSheet.create({
     padding: 30,
     borderWidth: 1.5,
     borderColor: 'rgba(212, 175, 55, 0.4)',
-    shadowColor: '#000',
-    shadowOpacity: 0.1,
-    shadowRadius: 10,
+    shadowColor: '#8A7658',
+    shadowOpacity: 0.12,
+    shadowRadius: 18,
     elevation: 5,
     alignItems: 'center',
   },
@@ -494,7 +507,9 @@ const styles = StyleSheet.create({
   },
   titleHeader: {
     width: '100%',
-    backgroundColor: '#B89047',
+    backgroundColor: '#F1E5CC',
+    borderWidth: 1,
+    borderColor: '#D6B76D',
     borderRadius: 12,
     paddingVertical: 10,
     alignItems: 'center',
@@ -503,11 +518,11 @@ const styles = StyleSheet.create({
   titleHeaderText: {
     fontSize: 17,
     fontWeight: 'bold',
-    color: '#FFFFFF',
+    color: '#6B4E1E',
     fontFamily: fontFamilyStyle,
   },
   errorText: {
-    color: '#D9534F',
+    color: '#8A5A22',
     fontSize: 14,
     fontWeight: 'bold',
     marginBottom: 10,
@@ -515,7 +530,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   successText: {
-    color: '#28A745',
+    color: '#A98236',
     fontSize: 14,
     fontWeight: 'bold',
     marginBottom: 10,
@@ -536,14 +551,14 @@ const styles = StyleSheet.create({
   },
   glassInput: {
     width: '100%',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FCF9F3',
     borderWidth: 1.2,
     borderColor: 'rgba(212, 175, 55, 0.5)',
     borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 11,
     fontSize: 16,
-    color: '#333333',
+    color: '#382D20',
     fontFamily: fontFamilyStyle,
     textAlign: 'right',
   },
@@ -553,14 +568,16 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   glassLoginBtn: {
-    backgroundColor: '#B89047',
+    backgroundColor: '#F1E5CC',
+    borderWidth: 1,
+    borderColor: '#D6B76D',
     paddingVertical: 13,
     borderRadius: 12,
     width: '100%',
     alignItems: 'center',
   },
   loginBtnText: {
-    color: '#FFFFFF',
+    color: '#6B4E1E',
     fontWeight: 'bold',
     fontSize: 17,
     fontFamily: fontFamilyStyle,
@@ -620,7 +637,7 @@ const styles = StyleSheet.create({
   modalContent: {
     width: '100%',
     maxWidth: 420,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: '#FCF9F3',
     borderRadius: 20,
     padding: 24,
   },
@@ -638,14 +655,16 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   modalActionBtn: {
-    backgroundColor: '#B89047',
+    backgroundColor: '#F1E5CC',
+    borderWidth: 1,
+    borderColor: '#D6B76D',
     paddingVertical: 12,
     borderRadius: 12,
     alignItems: 'center',
     marginTop: 15,
   },
   modalBtnText: {
-    color: '#FFFFFF',
+    color: '#6B4E1E',
     fontWeight: 'bold',
     fontSize: 16,
   },

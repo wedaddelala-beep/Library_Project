@@ -1,27 +1,46 @@
+import { SERVER_URL as SHARED_SERVER_URL, API_BASE_URL as SHARED_API_BASE_URL } from '../lib/server';
+import { QRCode } from '../components/qr-code';
+import { Shell } from '../components/shell';
+import LibraryScreen from './library';
+import { NavIcon, StaffHome, StatsPage } from '../components/dashboards';
+import { ProfilePage, ProjectsPage, SubmissionsPage } from '../components/pages';
 import React, { useState, useCallback, useEffect, useMemo } from 'react';
 import {
-  StyleSheet, Text as RNText, View, TextInput, ScrollView, TouchableOpacity, SafeAreaView, Modal, Alert as RNAlert,
+  StyleSheet, View, TextInput, ScrollView, TouchableOpacity, SafeAreaView, Modal, Alert as RNAlert,
   Linking, Image, Platform, useWindowDimensions, ActivityIndicator, Pressable,
 } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
-import Constants from 'expo-constants';
+import { HScroll, VScroll } from '../lib/Scroll-kit';
+import { Text as RNText } from '../lib/gold-ui';
+import { GoldIcon as BaseGoldIcon, GOLD_ICONS } from '../components/icons';
+import { Text as NativeText } from 'react-native';
+import { StatsPanel, MemberCard } from '../lib/shared-panels';
+const SEM_ICONS: Record<string, string> = {
+  graduationCap: '🎓', folder: '📚', chart: '📊', user: '👤', calendar: '📅', search: '🔍', clock: '⏳', globe: '🌐',
+  card: '🪪', gallery: '🗂️', checklist: '🛠️', notes: '📥', location: '📍', email: '✉️', check: '✔️', chat: '💬', camera: '📷',
+};
+function GoldIcon(props: any) {
+  const { name, size = 24 } = props;
+  const glyph = SEM_ICONS[name] || name;
+  return <NativeText style={{ fontSize: Math.round(size * 0.85), textAlign: 'center' }}>{glyph}</NativeText>;
+}
+import { getLanguage, setAppLanguage, useAppLanguage } from '../lib/lang';
 
 
 // ترجمة واجهات النظام محلياً دون الحاجة إلى اتصال بخدمة ترجمة خارجية.
-let ACTIVE_LANGUAGE: 'ar' | 'en' = 'ar';
 const UI_TRANSLATIONS: Record<string, string> = {
   'الملف الشخصي':'Profile','تغيير الصورة الشخصية 📷':'Change profile photo 📷','طالب جامعة الزنتان':'University of Zintan Student',
   'رقم القيد:':'Student ID:','بحث بمسح الباركود':'Scan barcode','عرض كود الـ QR الخاص بي 📱':'Show my QR code 📱',
   'حساب طالب موثق ✔':'Verified student account ✔','تغيير كلمة المرور والخصوصية':'Change password & privacy',
   'تصفح جميع الكتب':'Browse all books','مشاريع التخرج':'Graduation projects','عرض كل الكتب':'Show all books','مفضلتي':'My favorites',
-  'تنزيلاتي':'My downloads','حجوزاتي واستعاراتي':'My reservations & loans','أنشطة الكلية والمكتبة':'Faculty & library activities',
+  'تنزيلاتي':'My downloads','أنشطة الكلية والمكتبة':'Faculty & library activities',
   'ابحث عن كتاب، مؤلف، مشروع، أو نشاط...':'Search for a book, author, project, or activity...',
   'ابحث عن كتاب، مشروع، نشاط...':'Search for a book, project, or activity...',
-  'مكتبة جامعة الزنتان':'Faculty of Science Library - University of Zintan',
-  'مكتبة كلية العلوم':'Faculty of Science Library','الأقسام':'Departments','الأقسام العلمية':'Academic Departments',
+  'مكتبة جامعة الزنتان':'Electronic Library - University of Zintan',
+  'منظومة المكتبة':'Electronic Library','الأقسام':'Departments','الأقسام العلمية':'Academic Departments',
   'الكتب':'Books','جميع الكتب':'All Books','المشاريع':'Projects','الأنشطة':'Activities','عن الكلية':'About the Faculty',
   'عن الكلية والمكتبة':'About the Faculty & Library','الرئيسية':'Dashboard','لوحة التحكم':'Dashboard',
   'الصفحات':'Pages','إضافة وإدارة':'Add & Manage','حسابي':'My Account','تسجيل الخروج':'Log out',
@@ -38,9 +57,17 @@ const UI_TRANSLATIONS: Record<string, string> = {
   'اللغة':'Language','English':'English','عربي':'العربية','العربية':'Arabic',
   'تاريخ الإصدار غير محدد':'Publication date not specified','غير محدد':'Not specified',
   '📖 قراءة':'📖 Read','📅 تاريخ الإصدار:':'📅 Publication date:',
+  '⭐ الكتب الأعلى تقييماً':'⭐ Top rated books','تقييم':'ratings','لا توجد تقييمات حتى الآن':'No ratings yet',
+  'الثقافة':'Culture','اللغة الانجليزية English':'English Language','تقنية المعلومات':'Information Technology','الأدب':'Literature',
+  'الفقه الإسلامي':'Islamic Jurisprudence','التاريخ':'History','الهندسة':'Engineering',
+  'التنمية البشرية وتطوير الذات':'Human Development & Self Improvement','الروايات والقصص الأدبية':'Novels & Literary Stories',
+  'أبحاث علمية':'Scientific Research','علم الفلسفة والمنطق':'Philosophy & Logic','علوم الفلك والجيولوجيا':'Astronomy & Geology',
+  'قسم علم التقنية الحيوية':'Biotechnology Department','كتب إسلامية':'Islamic Books','علوم سياسية وإستراتيجية':'Political & Strategic Sciences',
+  'أحياء دقيقة':'Microbiology','فيزياء':'Physics','دراسات عليا':'Postgraduate Studies','كتب علمية':'Scientific Books',
+  'علوم الفلك':'Astronomy','ثقافة عامة':'General Culture','مجلات علمية':'Scientific Journals','أوراق بحثية':'Research Papers',
 };
 function translateNode(node: any): any {
-  if (typeof node === 'string') return ACTIVE_LANGUAGE === 'en' ? (UI_TRANSLATIONS[node] || node) : node;
+  if (typeof node === 'string') return getLanguage() === 'en' ? (UI_TRANSLATIONS[node] || node) : node;
   if (Array.isArray(node)) return node.map(translateNode);
   if (React.isValidElement(node) && (node as any).props?.children !== undefined) {
     return React.cloneElement(node as any, undefined, translateNode((node as any).props.children));
@@ -48,6 +75,7 @@ function translateNode(node: any): any {
   return node;
 }
 function Text(props: any) {
+  useAppLanguage();
   const { children, ...rest } = props;
   return <RNText {...rest}>{translateNode(children)}</RNText>;
 }
@@ -61,15 +89,8 @@ const Alert = {
 };
 
 // عنوان الخادم: نفس جهاز التطبيق على الويب، أو عنوان Expo على الهاتف
-const getServerHost = () => {
-  if (Platform.OS === 'web' && typeof window !== 'undefined') return window.location.hostname || '127.0.0.1';
-  const c = Constants as any;
-  const hostValue = c.expoConfig?.hostUri || c.expoConfig?.debuggerHost || c.manifest?.debuggerHost || c.manifest2?.extra?.expoClient?.hostUri || '';
-  return String(hostValue).split(':')[0] || '127.0.0.1';
-};
-const HOST = getServerHost();
-const API_BASE_URL = `http://${HOST}:5000/api`;
-const SERVER_URL = `http://${HOST}:5000`;
+const API_BASE_URL = SHARED_API_BASE_URL;
+const SERVER_URL = SHARED_SERVER_URL;
 
 const COLLEGE_DEPARTMENTS = [
   'قسم علم التقنية الحيوية', 'قسم علم النبات', 'قسم الكيمياء',
@@ -91,279 +112,97 @@ const DEPARTMENTS = [
 ];
 
 /* ====== مولّد QR بدون مكتبات خارجية (نفس المستخدم في بقية الشاشات) ====== */
-const ECC_PER_BLOCK = [0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26];
-const NUM_BLOCKS = [0, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5];
-const MAX_VERSION = 10;
-
-function utf8Bytes(text: string): number[] {
-  const enc = unescape(encodeURIComponent(text));
-  const out: number[] = [];
-  for (let i = 0; i < enc.length; i++) out.push(enc.charCodeAt(i));
-  return out;
-}
-
-function rawModules(ver: number): number {
-  let r = (16 * ver + 128) * ver + 64;
-  if (ver >= 2) {
-    const n = Math.floor(ver / 7) + 2;
-    r -= (25 * n - 10) * n - 55;
-    if (ver >= 7) r -= 36;
-  }
-  return r;
-}
-
-const dataCodewords = (ver: number) =>
-  Math.floor(rawModules(ver) / 8) - ECC_PER_BLOCK[ver] * NUM_BLOCKS[ver];
-
-function gfMul(x: number, y: number): number {
-  let z = 0;
-  for (let i = 7; i >= 0; i--) {
-    z = (z << 1) ^ ((z >>> 7) * 0x11d);
-    z ^= ((y >>> i) & 1) * x;
-  }
-  return z;
-}
-
-function rsDivisor(degree: number): number[] {
-  const result: number[] = new Array(degree).fill(0);
-  result[degree - 1] = 1;
-  let root = 1;
-  for (let i = 0; i < degree; i++) {
-    for (let j = 0; j < degree; j++) {
-      result[j] = gfMul(result[j], root);
-      if (j + 1 < degree) result[j] ^= result[j + 1];
-    }
-    root = gfMul(root, 0x02);
-  }
-  return result;
-}
-
-function rsRemainder(data: number[], divisor: number[]): number[] {
-  const result: number[] = new Array(divisor.length).fill(0);
-  for (const b of data) {
-    const factor = b ^ (result.shift() as number);
-    result.push(0);
-    divisor.forEach((c, i) => { result[i] ^= gfMul(c, factor); });
-  }
-  return result;
-}
-
-const bit = (x: number, i: number) => ((x >>> i) & 1) !== 0;
-
-function makeQrMatrix(text: string): boolean[][] {
-  const bytes = utf8Bytes(text);
-
-  // اختيار أصغر إصدار يتسع للبيانات
-  let ver = 1;
-  for (; ver <= MAX_VERSION; ver++) {
-    const cc = ver < 10 ? 8 : 16;
-    if (4 + cc + bytes.length * 8 <= dataCodewords(ver) * 8) break;
-  }
-  if (ver > MAX_VERSION) throw new Error('QR data too long');
-
-  // تجميع البتات
-  const bits: number[] = [];
-  const push = (val: number, len: number) => { for (let i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1); };
-  push(0x4, 4);
-  push(bytes.length, ver < 10 ? 8 : 16);
-  bytes.forEach((b) => push(b, 8));
-  const capBits = dataCodewords(ver) * 8;
-  push(0, Math.min(4, capBits - bits.length));
-  push(0, (8 - (bits.length % 8)) % 8);
-  for (let pad = 0xec; bits.length < capBits; pad ^= 0xec ^ 0x11) push(pad, 8);
-  const data: number[] = [];
-  for (let i = 0; i < bits.length; i += 8) {
-    let v = 0;
-    for (let j = 0; j < 8; j++) v = (v << 1) | bits[i + j];
-    data.push(v);
-  }
-
-  // ECC + interleave
-  const nb = NUM_BLOCKS[ver];
-  const eccLen = ECC_PER_BLOCK[ver];
-  const rawCw = Math.floor(rawModules(ver) / 8);
-  const shortBlocks = nb - (rawCw % nb);
-  const shortLen = Math.floor(rawCw / nb);
-  const div = rsDivisor(eccLen);
-  const blocks: number[][] = [];
-  for (let i = 0, k = 0; i < nb; i++) {
-    const dat = data.slice(k, k + shortLen - eccLen + (i < shortBlocks ? 0 : 1));
-    k += dat.length;
-    const ecc = rsRemainder(dat, div);
-    if (i < shortBlocks) dat.push(0);
-    blocks.push(dat.concat(ecc));
-  }
-  const codewords: number[] = [];
-  for (let i = 0; i < blocks[0].length; i++) {
-    blocks.forEach((blk, j) => {
-      if (i !== shortLen - eccLen || j >= shortBlocks) codewords.push(blk[i]);
-    });
-  }
-
-  // رسم الأنماط الثابتة
-  const size = ver * 4 + 17;
-  const modules: boolean[][] = Array.from({ length: size }, () => new Array(size).fill(false));
-  const isFn: boolean[][] = Array.from({ length: size }, () => new Array(size).fill(false));
-  const setFn = (x: number, y: number, dark: boolean) => { modules[y][x] = dark; isFn[y][x] = true; };
-
-  for (let i = 0; i < size; i++) { setFn(6, i, i % 2 === 0); setFn(i, 6, i % 2 === 0); }
-  const finder = (cx: number, cy: number) => {
-    for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
-      const dist = Math.max(Math.abs(dx), Math.abs(dy));
-      const xx = cx + dx, yy = cy + dy;
-      if (xx >= 0 && xx < size && yy >= 0 && yy < size) setFn(xx, yy, dist !== 2 && dist !== 4);
-    }
-  };
-  finder(3, 3); finder(size - 4, 3); finder(3, size - 4);
-
-  if (ver > 1) {
-    const n = Math.floor(ver / 7) + 2;
-    const step = ver === 32 ? 26 : Math.ceil((ver * 4 + 4) / (n * 2 - 2)) * 2;
-    const pos = [6];
-    for (let p = size - 7; pos.length < n; p -= step) pos.splice(1, 0, p);
-    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
-      if ((i === 0 && j === 0) || (i === 0 && j === n - 1) || (i === n - 1 && j === 0)) continue;
-      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++)
-        setFn(pos[i] + dx, pos[j] + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
-    }
-  }
-
-  const drawFormat = (mask: number) => {
-    const d = (0 << 3) | mask; // مستوى M = 0
-    let rem = d;
-    for (let i = 0; i < 10; i++) rem = (rem << 1) ^ ((rem >>> 9) * 0x537);
-    const bits15 = ((d << 10) | rem) ^ 0x5412;
-    for (let i = 0; i <= 5; i++) setFn(8, i, bit(bits15, i));
-    setFn(8, 7, bit(bits15, 6)); setFn(8, 8, bit(bits15, 7)); setFn(7, 8, bit(bits15, 8));
-    for (let i = 9; i < 15; i++) setFn(14 - i, 8, bit(bits15, i));
-    for (let i = 0; i < 8; i++) setFn(size - 1 - i, 8, bit(bits15, i));
-    for (let i = 8; i < 15; i++) setFn(8, size - 15 + i, bit(bits15, i));
-    setFn(8, size - 8, true);
-  };
-  drawFormat(0);
-
-  if (ver >= 7) {
-    let rem = ver;
-    for (let i = 0; i < 12; i++) rem = (rem << 1) ^ ((rem >>> 11) * 0x1f25);
-    const vb = (ver << 12) | rem;
-    for (let i = 0; i < 18; i++) {
-      const a = size - 11 + (i % 3), b = Math.floor(i / 3);
-      setFn(a, b, bit(vb, i)); setFn(b, a, bit(vb, i));
-    }
-  }
-
-  // وضع البيانات بنمط الزجزاج
-  let idx = 0;
-  for (let right = size - 1; right >= 1; right -= 2) {
-    if (right === 6) right = 5;
-    for (let vert = 0; vert < size; vert++) {
-      for (let j = 0; j < 2; j++) {
-        const x = right - j;
-        const upward = ((right + 1) & 2) === 0;
-        const y = upward ? size - 1 - vert : vert;
-        if (!isFn[y][x] && idx < codewords.length * 8) {
-          modules[y][x] = bit(codewords[idx >>> 3], 7 - (idx & 7));
-          idx++;
-        }
-      }
-    }
-  }
-
-  const applyMask = (mask: number) => {
-    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-      let inv: boolean;
-      switch (mask) {
-        case 0: inv = (x + y) % 2 === 0; break;
-        case 1: inv = y % 2 === 0; break;
-        case 2: inv = x % 3 === 0; break;
-        case 3: inv = (x + y) % 3 === 0; break;
-        case 4: inv = (Math.floor(x / 3) + Math.floor(y / 2)) % 2 === 0; break;
-        case 5: inv = ((x * y) % 2) + ((x * y) % 3) === 0; break;
-        case 6: inv = (((x * y) % 2) + ((x * y) % 3)) % 2 === 0; break;
-        default: inv = (((x + y) % 2) + ((x * y) % 3)) % 2 === 0;
-      }
-      if (inv && !isFn[y][x]) modules[y][x] = !modules[y][x];
-    }
-  };
-
-  // اختيار أفضل قناع (قاعدتا الأشرطة المتتالية والكتل 2×2)
-  const penalty = () => {
-    let p = 0;
-    for (let a = 0; a < size; a++) {
-      for (const horiz of [true, false]) {
-        let run = 1;
-        for (let b = 1; b < size; b++) {
-          const cur = horiz ? modules[a][b] : modules[b][a];
-          const prev = horiz ? modules[a][b - 1] : modules[b - 1][a];
-          if (cur === prev) { run++; if (run === 5) p += 3; else if (run > 5) p++; } else run = 1;
-        }
-      }
-    }
-    for (let y = 0; y < size - 1; y++) for (let x = 0; x < size - 1; x++) {
-      const c = modules[y][x];
-      if (c === modules[y][x + 1] && c === modules[y + 1][x] && c === modules[y + 1][x + 1]) p += 3;
-    }
-    return p;
-  };
-  let best = 0, bestP = Infinity;
-  for (let m = 0; m < 8; m++) {
-    applyMask(m); drawFormat(m);
-    const p = penalty();
-    if (p < bestP) { bestP = p; best = m; }
-    applyMask(m);
-  }
-  applyMask(best); drawFormat(best);
-  return modules;
-}
-
-type QRProps = { value: string; size?: number; color?: string; background?: string; quiet?: number };
-
-/** يرسم الـ QR بمكوّنات View (صفوف مدمجة لتقليل عدد العناصر). */
-function QRCode({ value, size = 200, color = '#A67C2E', background = '#FFFFFF', quiet = 2 }: QRProps) {
-  const matrix = useMemo(() => {
-    try { return makeQrMatrix(value || ' '); } catch (e) { return null; }
-  }, [value]);
-
-  if (!matrix) return <View style={{ width: size, height: size, backgroundColor: background }} />;
-
-  const n = matrix.length;
-  const total = n + quiet * 2;
-  const cell = Math.max(1, Math.floor(size / total));
-  const px = cell * total;
-
-  const runs: { x: number; y: number; w: number }[] = [];
-  for (let y = 0; y < n; y++) {
-    let x = 0;
-    while (x < n) {
-      if (matrix[y][x]) {
-        let w = 1;
-        while (x + w < n && matrix[y][x + w]) w++;
-        runs.push({ x, y, w });
-        x += w;
-      } else x++;
-    }
-  }
-
-  return (
-    <View style={{ width: px, height: px, backgroundColor: background }} accessibilityLabel="QR code">
-      {runs.map((r, i) => (
-        <View
-          key={i}
-          style={{ position: 'absolute', left: (r.x + quiet) * cell, top: (r.y + quiet) * cell, width: r.w * cell, height: cell, backgroundColor: color }}
-        />
-      ))}
-    </View>
-  );
-}
 
 // ============================================================================
 // واجهة الموظفين (أمين المكتبة) - ألوان البيج والذهبي والأبيض
 // كل شيء في قائمة واحدة تُفتح بالضغط على زر الملف الشخصي.
 // الصلاحيات تأتي من الخادم (/me/permissions) ويتحكم بها المدير من لوحته.
 // ============================================================================
+/* ===== اختيار التاريخ: يوم + شهر + سنة ===== */
+const MONTHS_DMY = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+
+type DmyProps = { value?: string; onChange: (v: string) => void; minYear?: number; maxYear?: number };
+
+const dmyPad = (n: number) => String(n).padStart(2, '0');
+const dmyDaysIn = (y: number, m: number) => new Date(y, m, 0).getDate();
+
+function DateDMY({ value, onChange, minYear = 1950, maxYear = new Date().getFullYear() }: DmyProps) {
+  const now = new Date();
+  const m0 = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value || ''));
+  const y = m0 ? Number(m0[1]) : now.getFullYear();
+  const mo = m0 ? Number(m0[2]) : 1;
+  const d = m0 ? Number(m0[3]) : 1;
+  const [open, setOpen] = useState<'d' | 'm' | 'y' | null>(null);
+
+  const commit = (yy: number, mm: number, dd: number) => {
+    const safeD = Math.min(dd, dmyDaysIn(yy, mm));
+    onChange(`${yy}-${dmyPad(mm)}-${dmyPad(safeD)}`);
+  };
+
+  const years: number[] = [];
+  for (let i = maxYear; i >= minYear; i--) years.push(i);
+  const days = Array.from({ length: dmyDaysIn(y, mo) }, (_, i) => i + 1);
+
+  const Box = ({ k, label, val }: { k: 'd' | 'm' | 'y'; label: string; val: string }) => (
+    <View style={{ flex: k === 'm' ? 1.4 : 1 }}>
+      <Text style={dmyStyles.lbl}>{label}</Text>
+      <TouchableOpacity onPress={() => setOpen(open === k ? null : k)} style={[dmyStyles.box, open === k && dmyStyles.boxOn]}>
+        <Text style={dmyStyles.boxTxt}>{val}</Text>
+        <Text style={dmyStyles.caret}>{open === k ? '▲' : '▼'}</Text>
+      </TouchableOpacity>
+    </View>
+  );
+
+  return (
+    <View style={{ marginBottom: 10 }}>
+      <View style={{ flexDirection: 'row-reverse', gap: 8 }}>
+        <Box k="d" label="اليوم" val={dmyPad(d)} />
+        <Box k="m" label="الشهر" val={MONTHS_DMY[mo - 1]} />
+        <Box k="y" label="السنة" val={String(y)} />
+      </View>
+      {open ? (
+        <View style={dmyStyles.list}>
+          <ScrollView nestedScrollEnabled showsVerticalScrollIndicator style={{ maxHeight: 170 }}
+            contentContainerStyle={{ flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 6, padding: 8 }}>
+            {open === 'd' && days.map((n) => (
+              <TouchableOpacity key={n} style={[dmyStyles.chip, n === d && dmyStyles.chipOn]} onPress={() => { commit(y, mo, n); setOpen(null); }}>
+                <Text style={[dmyStyles.chipTxt, n === d && dmyStyles.chipTxtOn]}>{dmyPad(n)}</Text>
+              </TouchableOpacity>
+            ))}
+            {open === 'm' && MONTHS_DMY.map((name, i) => (
+              <TouchableOpacity key={name} style={[dmyStyles.chip, i + 1 === mo && dmyStyles.chipOn]} onPress={() => { commit(y, i + 1, d); setOpen(null); }}>
+                <Text style={[dmyStyles.chipTxt, i + 1 === mo && dmyStyles.chipTxtOn]}>{name}</Text>
+              </TouchableOpacity>
+            ))}
+            {open === 'y' && years.map((n) => (
+              <TouchableOpacity key={n} style={[dmyStyles.chip, n === y && dmyStyles.chipOn]} onPress={() => { commit(n, mo, d); setOpen(null); }}>
+                <Text style={[dmyStyles.chipTxt, n === y && dmyStyles.chipTxtOn]}>{n}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        </View>
+      ) : null}
+    </View>
+  );
+}
+
+const dmyStyles = StyleSheet.create({
+  lbl: { fontSize: 13, fontWeight: '700', color: '#6B5D49', textAlign: 'right', marginBottom: 4 },
+  box: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#FCF9F3', borderWidth: 1, borderColor: '#D4B46A', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 10 },
+  boxOn: { backgroundColor: '#F6EFE2', borderColor: '#9C7638' },
+  boxTxt: { fontSize: 15, fontWeight: '700', color: '#382D20' },
+  caret: { fontSize: 10, color: '#9C7638' },
+  list: { marginTop: 6, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#D4B46A', borderRadius: 12 },
+  chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 18, borderWidth: 1, borderColor: '#E3CD9A', backgroundColor: '#FCF9F3' },
+  chipOn: { backgroundColor: '#F1E5CC', borderColor: '#9C7638' },
+  chipTxt: { fontSize: 14, fontWeight: '600', color: '#6B5D49' },
+  chipTxtOn: { color: '#6B4E1E', fontWeight: '800' },
+});
+
+
 const S = {
-  bg: '#FBF4E2', card: '#FFFFFF', beige: '#F5EBD6', beige2: '#EFE2BF', border: '#E8D5A6',
-  gold: '#B8893A', goldDark: '#8A6A2A', goldLight: '#D4AF37', text: '#5A4824', muted: '#9A8860',
+  bg: '#FFFFFF', card: '#FCF9F3', beige: '#F6EFE2', beige2: '#EBE1CF', border: '#D4B46A',
+  gold: '#9C7638', goldDark: '#6F552F', goldLight: '#C4A258', text: '#382D20', muted: '#6B5D49',
 };
 
 const notify = (title: string, msg: string = '') => {
@@ -427,8 +266,8 @@ const pick = (o: any, ...keys: string[]) => { for (const k of keys) if (o && o[k
 /* ---------- أزرار موحّدة: ذهبي / بيج / أبيض ---------- */
 type BtnKind = 'gold' | 'beige' | 'white';
 const GBtn = ({ label, onPress, kind = 'gold', small, disabled, style }: { label: string; onPress?: () => void; kind?: BtnKind; small?: boolean; disabled?: boolean; style?: any }) => {
-  const bg = kind === 'gold' ? S.gold : kind === 'beige' ? S.beige2 : '#FFFFFF';
-  const fg = kind === 'gold' ? '#FFFFFF' : S.goldDark;
+  const bg = kind === 'gold' ? S.gold : kind === 'beige' ? S.beige2 : '#FCF9F3';
+  const fg = kind === 'gold' ? '#FCF9F3' : S.goldDark;
   const bd = kind === 'gold' ? S.goldDark : S.gold;
   return (
     <Pressable disabled={disabled} onPress={onPress}
@@ -442,22 +281,22 @@ const Field = ({ label, value, onChangeText, placeholder, multiline, secure, key
   <View style={{ marginBottom: 10 }}>
     <Text style={st.label}>{label}</Text>
     <TextInput style={[st.input, multiline && { height: 90, textAlignVertical: 'top' }]} value={value} onChangeText={onChangeText}
-      placeholder={placeholder} placeholderTextColor="#B9AB88" multiline={multiline} secureTextEntry={secure}
+      placeholder={placeholder} placeholderTextColor="#A8997F" multiline={multiline} secureTextEntry={secure}
       keyboardType={keyboardType} autoCapitalize={secure ? 'none' : undefined} />
   </View>
 );
 
 const Chips = ({ items, selected, onSelect }: { items: { k: any; label: string }[]; selected: any; onSelect: (k: any) => void }) => (
-  <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }} contentContainerStyle={{ gap: 6, flexDirection: 'row-reverse' }}>
+  <HScroll rtl style={{ marginBottom: 10 }} contentContainerStyle={{ gap: 6, flexDirection: 'row-reverse' }}>
     {items.map(it => (
       <TouchableOpacity key={String(it.k)} onPress={() => onSelect(it.k)} style={[st.chip, selected === it.k && st.chipOn]}>
-        <Text style={[st.chipTxt, selected === it.k && { color: '#fff' }]}>{it.label}</Text>
+        <Text style={[st.chipTxt, selected === it.k && { color: '#6B4E1E' }]}>{it.label}</Text>
       </TouchableOpacity>
     ))}
-  </ScrollView>
+  </HScroll>
 );
 
-const ModalBox = ({ visible, onClose, title, children }: any) => (
+const ModalBox = ({ visible, onClose, title, children, footer }: any) => (
   <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
     <View style={st.overlay}>
       <View style={st.modalBox}>
@@ -465,7 +304,8 @@ const ModalBox = ({ visible, onClose, title, children }: any) => (
           <Text style={st.modalTitle}>{title}</Text>
           <TouchableOpacity onPress={onClose} style={st.closeX}><Text style={{ color: S.goldDark, fontWeight: '900' }}>✕</Text></TouchableOpacity>
         </View>
-        <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">{children}</ScrollView>
+        <ScrollView style={{ flexShrink: 1, minHeight: 0 }} showsVerticalScrollIndicator keyboardShouldPersistTaps="handled">{children}</ScrollView>
+        {footer ? <View style={{ paddingTop: 10, marginTop: 8, borderTopWidth: 1, borderTopColor: '#EADBBE' }}>{footer}</View> : null}
       </View>
     </View>
   </Modal>
@@ -473,17 +313,17 @@ const ModalBox = ({ visible, onClose, title, children }: any) => (
 
 const StatTile = ({ icon, value, label, onPress }: any) => (
   <Pressable onPress={onPress} style={({ pressed }: any) => [st.stat, pressed && { opacity: 0.85 }]}>
-    <Text style={{ fontSize: 26 }}>{icon}</Text>
+    <GoldIcon name={icon} size={34} />
     <Text style={st.statNum}>{value}</Text>
     <Text style={st.statLabel}>{label}</Text>
   </Pressable>
 );
 
-type NavKey = 'dashboard' | 'books' | 'projects' | 'activities' | 'categories' | 'departments' | 'pending' | 'stats';
+type NavKey = 'profile' | 'submissions' | 'dashboard' | 'books' | 'requests' | 'loans' | 'notices' | 'projects' | 'activities' | 'categories' | 'pending' | 'stats';
 
 export default function StaffScreen() {
-  const [language, setLanguage] = useState<'ar' | 'en'>('ar');
-  const toggleLanguage = () => { const next = language === 'ar' ? 'en' : 'ar'; ACTIVE_LANGUAGE = next; setLanguage(next); };
+  const language = useAppLanguage();
+  const toggleLanguage = () => setAppLanguage(language === 'ar' ? 'en' : 'ar');
   const router = useRouter();
   const { width } = useWindowDimensions();
 
@@ -513,7 +353,7 @@ export default function StaffScreen() {
   const [bookModal, setBookModal] = useState(false);
   const [editingBookId, setEditingBookId] = useState<number | null>(null);
   const [bTitle, setBTitle] = useState(''); const [bAuthor, setBAuthor] = useState('');
-  const [bIsbn, setBIsbn] = useState(''); const [bIssueDate, setBIssueDate] = useState(''); const [bDept, setBDept] = useState(DEPARTMENTS[0]);
+  const [bIsbn, setBIsbn] = useState(''); const [bIssueDate, setBIssueDate] = useState(''); const [bDept, setBDept] = useState('');
  const [bCat, setBCat] = useState<number | null>(null);
   const [bAvail, setBAvail] = useState(true); const [bNote, setBNote] = useState('');
   const [bFile, setBFile] = useState<any>(null); const [bImage, setBImage] = useState<any>(null);
@@ -528,6 +368,8 @@ export default function StaffScreen() {
   // نموذج النشاط
   const todayStr = () => new Date().toISOString().slice(0, 10);
   const [actModal, setActModal] = useState(false);
+  const [editingActivityId, setEditingActivityId] = useState<number | null>(null);
+  const [profileName, setProfileName] = useState(''); const [profileEmail, setProfileEmail] = useState('');
   const [aTitle, setATitle] = useState(''); const [aDesc, setADesc] = useState('');
   const [aDate, setADate] = useState(todayStr()); const [aDept, setADept] = useState(''); const [aImage, setAImage] = useState<any>(null);
 
@@ -550,24 +392,21 @@ export default function StaffScreen() {
       const role = String(u?.role || '').toLowerCase();
       if (role === 'admin') { router.replace('/admin'); return; }
       if (role !== 'librarian') { router.replace('/home'); return; }
-      setUser(u); TOKEN = u?.token || '';
+      setUser(u); setProfileName(u?.name || ''); setProfileEmail(u?.email || ''); TOKEN = u?.token || '';
 
       const rp = await fetch(`${API_BASE_URL}/me/permissions`, { headers: authHeaders() });
       if (rp.status === 401) { await AsyncStorage.removeItem('userData'); router.replace('/index'); return; }
       if (rp.ok) { const j = await rp.json(); setPerms(Array.isArray(j.permissions) ? j.permissions : []); }
 
-      const [rb, rpj, ra, rc] = await Promise.all([
+      const [rb, ra, rc] = await Promise.all([
         fetch(`${API_BASE_URL}/admin/books`, { headers: authHeaders() }),
-        fetch(`${API_BASE_URL}/admin/projects`, { headers: authHeaders() }),
         fetch(`${API_BASE_URL}/activities`),
         fetch(`${API_BASE_URL}/categories`),
       ]);
       if (rb.ok) setBooks(await rb.json());
-      if (rpj.ok) setProjects(await rpj.json());
       if (ra.ok) setActivities(await ra.json());
       if (rc.ok) setCategories(await rc.json());
       try { const rr = await fetch(`${API_BASE_URL}/admin/activity-participation`, { headers: authHeaders() }); if (rr.ok) setRequests(await rr.json()); else setRequests([]); } catch (e) {}
-      try { const rs = await fetch(`${API_BASE_URL}/admin/stats`, { headers: authHeaders() }); if (rs.ok) setStats(await rs.json()); else setStats(null); } catch (e) {}
       try { const rq = await fetch(`${API_BASE_URL}/me/qr`, { headers: authHeaders() }); if (rq.ok) { const q = await rq.json(); setMyQr(q.qr || ''); } } catch (e) {}
     } catch (e) {
       notify('خطأ شبكة', 'تعذر الاتصال بالخادم');
@@ -595,18 +434,12 @@ export default function StaffScreen() {
   const q = search.trim().toLowerCase();
   const match = (...vals: any[]) => !q || vals.some(v => String(v || '').toLowerCase().includes(q));
   const pendingBooks = books.filter(b => !b.IsApproved);
+  const ratedBooks = [...books].filter(b => Number(b.ratings_count || 0) > 0).sort((a,b) => Number(b.avg_rating || 0)-Number(a.avg_rating || 0) || Number(b.ratings_count || 0)-Number(a.ratings_count || 0)).slice(0,6);
   const pendingProjects = projects.filter(p => !p.IsApproved);
   const pendingReq = requests.filter(r => r.Status === 'Pending');
-  const pendingCount = (can('uploads.approve') ? pendingBooks.length + pendingProjects.length : 0) + (can('participation.review') ? pendingReq.length : 0);
+  const pendingCount = can('participation.review') ? pendingReq.length : 0;
 
   /* ---------- فتح الملفات ---------- */
-  const openFile = (url: string, title: string) => {
-    if (!url) { notify('تنبيه', 'لا يوجد ملف مرفق'); return; }
-    const base = resolveUrl(url);
-    const full = TOKEN ? `${base}?token=${encodeURIComponent(TOKEN)}` : base;
-    if (Platform.OS === 'web') setViewer({ url: full, title });
-    else Linking.openURL(full).catch(() => notify('خطأ', 'تعذر فتح الملف'));
-  };
 
   /* ---------- اختيار الملفات ---------- */
   const pickDoc = async (setter: (f: any) => void) => {
@@ -637,38 +470,6 @@ export default function StaffScreen() {
   };
 
   /* ---------- الكتب ---------- */
-  const openBookForm = (b?: any) => {
-    setEditingBookId(b ? b.id : null);
-    setBTitle(b ? pick(b, 'Title') : ''); setBAuthor(b ? pick(b, 'Author') : ''); setBIsbn(b ? pick(b, 'ISBN') : ''); setBIssueDate(b ? String(b.PublicationDate || (b.PublicationYear ? `${b.PublicationYear}-01-01` : '')) : `${new Date().getFullYear()}-01-01`);
-    setBDept(b?.Department || DEPARTMENTS[0]);
-    setBCat(b?.category_id ?? null); setBAvail(b ? b.is_available !== false : true); setBNote(b?.unavailable_note || '');
-    setBFile(null); setBImage(null); setDetailBook(null); setBookModal(true);
-  };
-  const saveBook = async () => {
-    if (!bTitle.trim()) { notify('تنبيه', 'املأ حقل عنوان الكتاب'); return; }
-    if (!bAuthor.trim()) { notify('تنبيه', 'املأ حقل المؤلف'); return; }
-    if (!/^\d{4}$/.test((bIssueDate || '').slice(0, 4))) { notify('تنبيه', 'اختر سنة النشر'); return; }
-    if (!editingBookId && !bFile) { notify('تنبيه', 'املأ حقل ملف PDF'); return; }
-    setSaving(true);
-    try {
-      let pdfUrl = ''; let imageUrl = '';
-      if (bFile) {
-        const up = await uploadPickedFile(bFile);
-        pdfUrl = up.url;
-        if (!bImage && up.cover_url) imageUrl = up.cover_url;   // غلاف أول صفحة تلقائياً
-      }
-      if (bImage) imageUrl = (await uploadPickedFile(bImage)).url;
-      const payload = {
-        title: bTitle, author: bAuthor, isbn: bIsbn.trim() || null, department: bDept,
-        publication_year: Number((bIssueDate || '').slice(0, 4)) || new Date().getFullYear(), publication_date: bIssueDate.trim() || null, pdf_url: pdfUrl, image_url: imageUrl, category_id: bCat,
-        is_available: bAvail, unavailable_note: bAvail ? '' : bNote.trim(),
-      };
-      const { ok, data } = editingBookId ? await apiRequest(`/books/${editingBookId}`, 'PUT', payload) : await apiRequest('/books', 'POST', payload);
-      if (ok) { notify('تم ✅', editingBookId ? 'تم تعديل الكتاب' : 'تمت إضافة الكتاب'); setBookModal(false); await fetchAll(); setNav('books'); }
-      else notify('خطأ ❌', data.error || 'فشل الحفظ');
-    } catch (e: any) { notify('خطأ', e?.message || 'تعذر الاتصال'); }
-    finally { setSaving(false); }
-  };
   const deleteItem = async (type: 'book' | 'project', id: number, name: string) => {
     if (!(await confirmAction('تأكيد الحذف', `هل تريد حذف "${name}" نهائياً؟`))) return;
     const { ok, data } = await apiRequest(`/admin/delete/${type}/${id}`, 'DELETE');
@@ -678,50 +479,20 @@ export default function StaffScreen() {
     const { ok, data } = await apiRequest(`/admin/approve/${type}/${id}`, 'PUT');
     if (ok) { notify('تم ✅', 'تم القبول والنشر'); setDetailBook(null); fetchAll(); } else notify('خطأ', data.error || '');
   };
-  const generateCovers = async () => {
-    setMenuOpen(false);
-    const { ok, data } = await apiRequest('/admin/covers/generate', 'POST');
-    if (ok) {
-      notify('أغلفة الكتب', `تم توليد ${data.generated} غلاف${data.failed ? ` · تعذّر ${data.failed}` : ''}${data.remaining ? `\nمتبقٍ ${data.remaining} كتاب، اضغط الأمر مرة أخرى للمتابعة.` : ''}`);
-      fetchAll();
-    } else notify('خطأ ❌', data.error || '');
-  };
 
   /* ---------- المشاريع ---------- */
-  const openProjForm = (p?: any) => {
-    setEditingProjId(p ? p.id : null);
-    setPTitle(p ? pick(p, 'Title') : ''); setPStudents(p ? pick(p, 'Students') : ''); setPSupervisor(p ? pick(p, 'Supervisor') : '');
-    setPYear(p ? String(pick(p, 'Year') || '2026') : '2026'); setPDept(p?.Department || DEPARTMENTS[3]);
-    setPFile(null); setPImage(null); setProjModal(true);
-  };
-  const saveProject = async () => {
-    if (!pTitle.trim()) { notify('تنبيه', 'املأ حقل عنوان المشروع'); return; }
-    if (!pStudents.trim()) { notify('تنبيه', 'املأ حقل أسماء الطلبة'); return; }
-    if (!pSupervisor.trim()) { notify('تنبيه', 'املأ حقل المشرف'); return; }
-    if (!/^\d{4}$/.test(pYear.trim())) { notify('تنبيه', 'اختر سنة المشروع'); return; }
-    if (!editingProjId && !pFile) { notify('تنبيه', 'املأ حقل ملف PDF'); return; }
-    setSaving(true);
-    try {
-      const pdfUrl = pFile ? (await uploadPickedFile(pFile)).url : '';
-      const imageUrl = pImage ? (await uploadPickedFile(pImage)).url : '';
-      const payload = { title: pTitle, students: pStudents, supervisor: pSupervisor, year: pYear, department: pDept, pdf_url: pdfUrl, image_url: imageUrl };
-      const { ok, data } = editingProjId ? await apiRequest(`/projects/${editingProjId}`, 'PUT', payload) : await apiRequest('/projects', 'POST', payload);
-      if (ok) { notify('نجاح ✅', editingProjId ? 'تم تعديل المشروع' : 'تم النشر'); setProjModal(false); await fetchAll(); setNav('projects'); }
-      else notify('خطأ ❌', data.error || 'فشل الحفظ');
-    } catch (e: any) { notify('خطأ', e?.message || 'تعذر الاتصال'); }
-    finally { setSaving(false); }
-  };
 
   /* ---------- الأنشطة ---------- */
-  const openActForm = () => { setATitle(''); setADesc(''); setADate(todayStr()); setADept(''); setAImage(null); setActModal(true); };
+  const openActForm = (activity?: any) => { setEditingActivityId(activity?.id || null); setATitle(activity?.Title || ''); setADesc(activity?.Description || ''); setADate(activity?.ActivityDate ? String(activity.ActivityDate).slice(0,10) : todayStr()); setADept(activity?.Department || ''); setAImage(null); setActModal(true); };
   const saveActivity = async () => {
     if (!aTitle.trim()) { notify('تنبيه', 'أدخل عنوان النشاط'); return; }
     if (aDate.trim() && !/^\d{4}-\d{2}-\d{2}$/.test(aDate.trim())) { notify('تنبيه', 'اكتب التاريخ بصيغة 2026-11-30'); return; }
     setSaving(true);
     try {
       const imageUrl = aImage ? (await uploadPickedFile(aImage)).url : '';
-      const { ok, data } = await apiRequest('/activities', 'POST', { title: aTitle, description: aDesc, date: aDate.trim(), image_url: imageUrl, department: aDept });
-      if (ok) { notify('نجاح ✅', 'تمت إضافة النشاط'); setActModal(false); await fetchAll(); setNav('activities'); }
+      const payload = { title: aTitle, description: aDesc, date: aDate.trim(), image_url: imageUrl, department: aDept };
+      const { ok, data } = await apiRequest(editingActivityId ? `/activities/${editingActivityId}` : '/activities', editingActivityId ? 'PUT' : 'POST', payload);
+      if (ok) { notify('نجاح ✅', editingActivityId ? 'تم تعديل النشاط' : 'تمت إضافة النشاط'); setActModal(false); await fetchAll(); setNav('activities'); }
       else notify('خطأ ❌', data.error || 'فشل الإضافة');
     } catch (e: any) { notify('خطأ', e?.message || 'تعذر الاتصال'); }
     finally { setSaving(false); }
@@ -765,6 +536,12 @@ export default function StaffScreen() {
       else notify('خطأ ❌', data.error || 'تعذر إرسال الكود');
     } finally { setPwBusy(false); }
   };
+  const saveProfile = async () => {
+    if (!profileName.trim() || !profileEmail.trim()) { notify('تنبيه','أدخل الاسم والبريد الإلكتروني'); return; }
+    const {ok,data}=await apiRequest('/me/profile','PUT',{name:profileName.trim(),email:profileEmail.trim()});
+    if(ok){const next={...user,name:profileName.trim(),email:profileEmail.trim()};setUser(next);await AsyncStorage.setItem('userData',JSON.stringify(next));notify('تم ✅','تم تحديث بياناتك');}else notify('خطأ ❌',data.error||'تعذر تحديث البيانات');
+  };
+
   const savePw = async () => {
     if (pwNew.length < 8) { notify('تنبيه', 'كلمة المرور الجديدة 8 أحرف على الأقل'); return; }
     if (pwNew !== pwConf) { notify('تنبيه', 'تأكيد كلمة المرور غير مطابق'); return; }
@@ -779,35 +556,34 @@ export default function StaffScreen() {
   type MenuItem = { icon: string; label: string; onPress: () => void; badge?: number; active?: boolean };
   const pages: MenuItem[] = [
     { icon: '🏠', label: 'الرئيسية', onPress: () => go('dashboard'), active: nav === 'dashboard' },
-    { icon: '📚', label: 'الكتب', onPress: () => go('books'), badge: books.length, active: nav === 'books' },
-    { icon: '🎓', label: 'مشاريع التخرج', onPress: () => go('projects'), badge: projects.length, active: nav === 'projects' },
-    { icon: '🏛️', label: 'الأنشطة', onPress: () => go('activities'), badge: activities.length, active: nav === 'activities' },
-    { icon: '🗂️', label: 'أقسام الكتب والمكتبة', onPress: () => go('categories'), badge: categories.length, active: nav === 'categories' },
-    { icon: '🏛️', label: 'أقسام الكلية', onPress: () => go('departments'), badge: COLLEGE_DEPARTMENTS.length, active: nav === 'departments' },
-    ...(can('uploads.approve') || can('participation.review') ? [{ icon: '⏳', label: 'الطلبات المعلقة', onPress: () => go('pending'), badge: pendingCount, active: nav === 'pending' }] : []),
-    ...(can('reports.books') ? [{ icon: '📈', label: 'الإحصائيات', onPress: () => go('stats'), active: nav === 'stats' }] : []),
+    { icon: 'folder', label: 'إدارة الكتب والنسخ', onPress: () => go('books'), active: nav === 'books' },
+    { icon: 'notes', label: 'طلبات إضافة الكتب والمشاريع', onPress: () => go('submissions'), active: nav === 'submissions' },
+    { icon: 'clock', label: 'طلبات الحجز والاستعارة', onPress: () => go('requests'), active: nav === 'requests' },
+    { icon: 'alert', label: 'المتأخرات والغرامات', onPress: () => go('loans'), active: nav === 'loans' },
+    { icon: 'graduationCap', label: 'مشاريع التخرج', onPress: () => go('projects'), active: nav === 'projects' },
+    { icon: 'calendar', label: 'الأنشطة', onPress: () => go('activities'), badge: activities.length, active: nav === 'activities' },
+    { icon: 'gallery', label: 'أقسام الكتب والمكتبة', onPress: () => go('categories'), badge: categories.length, active: nav === 'categories' },
+    ...(can('participation.review') ? [{ icon: 'clock', label: 'الطلبات المعلقة', onPress: () => go('pending'), badge: pendingCount, active: nav === 'pending' }] : []),
+    { icon: 'bell', label: 'الإشعارات', onPress: () => go('notices'), active: nav === 'notices' },
+    { icon: 'user', label: 'الملف الشخصي', onPress: () => go('profile'), active: nav === 'profile' },
+    ...(can('reports.books') ? [{ icon: 'chart', label: 'الإحصائيات', onPress: () => go('stats'), active: nav === 'stats' }] : []),
   ];
+  const sidePages: MenuItem[] = [...pages, { icon: 'globe', label: 'التعرف على الكلية', onPress: () => router.push('/about') }];
   const quick: MenuItem[] = [
-    ...(can('books.add') ? [{ icon: '➕', label: 'إضافة كتاب', onPress: () => { setMenuOpen(false); openBookForm(); } }] : []),
-    ...(can('projects.add') ? [{ icon: '➕', label: 'إضافة مشروع تخرج', onPress: () => { setMenuOpen(false); openProjForm(); } }] : []),
     ...(can('activities.manage') ? [{ icon: '➕', label: 'إضافة نشاط', onPress: () => { setMenuOpen(false); openActForm(); } }] : []),
-    ...(can('books.edit') ? [{ icon: '🖼️', label: 'توليد أغلفة الكتب الناقصة', onPress: generateCovers }] : []),
   ];
   const account: MenuItem[] = [
-    { icon: '🪪', label: 'بطاقتي ورمز QR', onPress: () => { setMenuOpen(false); setQrModal(true); } },
+    { icon: 'card', label: 'بطاقتي وبياناتي', onPress: () => { setMenuOpen(false); setProfileName(user?.name || ''); setProfileEmail(user?.email || ''); setQrModal(true); } },
     { icon: '🔑', label: 'تغيير كلمة المرور', onPress: () => { setMenuOpen(false); setPwModal(true); } },
-    { icon: '🏫', label: 'عن الكلية والجامعة', onPress: () => { setMenuOpen(false); router.push('/about'); } },
-    { icon: '🔄', label: 'تحديث البيانات', onPress: () => { setMenuOpen(false); fetchAll(); } },
-    { icon: '🔐', label: 'العودة إلى واجهة تسجيل الدخول', onPress: logout },
   ];
   const MenuSection = ({ title, items }: { title: string; items: MenuItem[] }) => items.length === 0 ? null : (
     <View>
       <Text style={st.menuSection}>{title}</Text>
       {items.map((it, i) => (
         <TouchableOpacity key={i} style={[st.menuItem, it.active && st.menuItemOn]} onPress={it.onPress}>
-          <Text style={{ fontSize: 17 }}>{it.icon}</Text>
-          <Text style={[st.menuTxt, it.active && { color: '#fff' }]}>{it.label}</Text>
-          {it.badge !== undefined ? <View style={[st.menuBadge, it.active && { backgroundColor: '#ffffff33' }]}><Text style={[st.menuBadgeTxt, it.active && { color: '#fff' }]}>{it.badge}</Text></View> : null}
+          <GoldIcon name={it.icon} size={20} />
+          <Text style={[st.menuTxt, it.active && { color: '#6B4E1E' }]}>{it.label}</Text>
+          {it.badge !== undefined ? <View style={[st.menuBadge, it.active && { backgroundColor: '#FFFFFF' }]}><Text style={[st.menuBadgeTxt, it.active && { color: '#6B4E1E' }]}>{it.badge}</Text></View> : null}
         </TouchableOpacity>
       ))}
     </View>
@@ -831,7 +607,7 @@ export default function StaffScreen() {
         )}
         {!b.IsApproved ? <View style={st.ribbon}><Text style={st.ribbonTxt}>بانتظار الموافقة</Text></View> : null}
         {b.is_available === false ? <View style={[st.ribbon, { top: 30 }]}><Text style={st.ribbonTxt}>غير متاح</Text></View> : null}
-        <View style={st.dlDot}><Text style={st.dlDotTxt}>⬇ {b.DownloadsCount || 0}</Text></View>
+        
       </View>
       <Text style={st.tileTitle} numberOfLines={2}>{b.Title}</Text>
       <Text style={st.tileAuthor} numberOfLines={1}>{b.Author || b.CategoryName || b.Department || ' '}</Text>
@@ -847,98 +623,32 @@ export default function StaffScreen() {
   );
   const Empty = ({ text }: { text: string }) => (<View style={st.empty}><Text style={{ fontSize: 34 }}>🗂️</Text><Text style={{ color: S.muted, marginTop: 6 }}>{text}</Text></View>);
 
-  const Row = ({ icon, image, title, lines, actions }: any) => (
+  const Row = ({ icon, image, title, lines, actions, requester }: any) => (
     <View style={st.rowCard}>
       {image ? <Image source={{ uri: image }} style={st.rowThumb} resizeMode="cover" /> : <View style={[st.rowThumb, { alignItems: 'center', justifyContent: 'center', backgroundColor: S.beige2 }]}><Text style={{ fontSize: 24 }}>{icon}</Text></View>}
       <View style={{ flex: 1, marginHorizontal: 10 }}>
         <Text style={st.rowTitle} numberOfLines={2}>{title}</Text>
         {lines.filter(Boolean).map((l: string, i: number) => <Text key={i} style={st.rowLine} numberOfLines={2}>{l}</Text>)}
+        {requester ? (
+          <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 8, marginTop: 8, paddingVertical: 6, paddingHorizontal: 8, borderRadius: 12, backgroundColor: '#FBF6EA', borderWidth: 1, borderColor: '#E7D3A1' }}>
+            {requester.avatar ? <Image source={{ uri: resolveUrl(requester.avatar) }} style={{ width: 38, height: 38, borderRadius: 19, borderWidth: 2, borderColor: S.gold }} />
+              : <View style={{ width: 38, height: 38, borderRadius: 19, backgroundColor: S.gold, alignItems: 'center', justifyContent: 'center' }}><Text style={{ color: '#fff', fontWeight: '700' }}>{String(requester.name || '؟').trim().charAt(0)}</Text></View>}
+            <View style={{ flex: 1 }}>
+              <Text style={{ fontSize: 11, color: S.muted, textAlign: 'right' }}>مقدّم الطلب</Text>
+              <Text style={{ fontSize: 13, fontWeight: '700', color: S.text, textAlign: 'right' }} numberOfLines={1}>{requester.name || 'طالب'}</Text>
+            </View>
+          </View>
+        ) : null}
         <View style={{ flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>{actions}</View>
       </View>
     </View>
   );
 
   /* ---------- الصفحات ---------- */
-  const renderDashboard = () => (
-    <>
-      <View style={st.hero}>
-        <Text style={st.heroTitle}>مرحباً {user?.name || 'بك'} 👋</Text>
-        <Text style={st.heroSub}>واجهة الموظفين · مكتبة كلية العلوم - جامعة الزنتان</Text>
-      </View>
-      <View style={st.statsGrid}>
-        <StatTile icon="📚" value={books.length} label="إجمالي الكتب" onPress={() => go('books')} />
-        <StatTile icon="🎓" value={projects.length} label="مشاريع التخرج" onPress={() => go('projects')} />
-        <StatTile icon="🏛️" value={activities.length} label="الأنشطة" onPress={() => go('activities')} />
-        <StatTile icon="⏳" value={pendingCount} label="طلبات معلقة" onPress={() => go('pending')} />
-        {stats ? <StatTile icon="📥" value={Number(stats.downloads || 0).toLocaleString()} label="إجمالي التنزيلات" onPress={() => go('stats')} /> : null}
-      </View>
-      <View style={st.panel}>
-        <SectionHead title="أحدث الكتب في المكتبة" actionLabel="عرض كل الكتب" onAction={() => go('books')} />
-        {books.length ? <View style={{ flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 12 }}>{books.slice(-6).reverse().map(b => <BookTile key={`dash-${b.id}`} b={b} />)}</View> : <Empty text="لا توجد كتب مسجلة حالياً" />}
-      </View>
-      <View style={st.panel}>
-        <SectionHead title="الكلية وأقسامها" />
-        <Text style={st.rowLine}>يمكنك التعرف على الكلية والجامعة أو استعراض الأقسام العلمية مباشرة من هنا.</Text>
-        <View style={{ flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
-          <GBtn kind="gold" label="🏫 عن الكلية والجامعة" onPress={() => router.push('/about')} />
-          <GBtn kind="beige" label="🎓 عرض أقسام الكلية" onPress={() => go('departments')} />
-        </View>
-        <View style={{ flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 8, marginTop: 12 }}>
-          {COLLEGE_DEPARTMENTS.slice(0, 6).map((name, i) => (
-            <Pressable key={name} onPress={() => go('departments')} style={st.departmentMiniChip}>
-              <Text style={st.departmentMiniText}>{name}</Text>
-            </Pressable>
-          ))}
-        </View>
-      </View>
-      {quick.length ? (
-        <View style={st.panel}>
-          <Text style={st.panelTitle}>إجراءات سريعة</Text>
-          <View style={{ flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 8 }}>
-            {quick.map((it, i) => <GBtn key={i} kind={i === 0 ? 'gold' : 'beige'} label={`${it.icon} ${it.label}`} onPress={it.onPress} />)}
-          </View>
-        </View>
-      ) : (
-        <View style={st.panel}><Text style={st.rowLine}>صلاحياتك الحالية للعرض فقط. للحصول على صلاحيات الإضافة والتعديل تواصل مع مدير النظام.</Text></View>
-      )}
-    </>
-  );
 
-  const renderBooks = () => {
-    const list = books.filter(b => match(b.Title, b.Author, b.ISBN, b.Department, b.CategoryName));
-    return (
-      <>
-        <SectionHead title={`الكتب (${list.length})`} actionLabel={can('books.add') ? '+ إضافة كتاب' : undefined} onAction={() => openBookForm()} />
-        {list.length === 0 ? <Empty text="لا توجد كتب مطابقة" /> : (
-          <View style={{ flexDirection: 'row-reverse', flexWrap: 'wrap', gap }}>
-            {list.slice(0, 120).map(b => <BookTile key={b.id} b={b} />)}
-          </View>
-        )}
-        {list.length > 120 ? <Text style={[st.rowLine, { textAlign: 'center', marginTop: 12 }]}>يُعرض أول 120 كتاباً، استخدم البحث لتضييق النتائج.</Text> : null}
-      </>
-    );
-  };
 
-  const renderProjects = () => {
-    const list = projects.filter(p => match(p.Title, p.Students, p.Supervisor, p.Department, p.Year));
-    return (
-      <>
-        <SectionHead title={`مشاريع التخرج (${list.length})`} actionLabel={can('projects.add') ? '+ إضافة مشروع' : undefined} onAction={() => openProjForm()} />
-        {list.length === 0 ? <Empty text="لا توجد مشاريع" /> : list.map(p => (
-          <Row key={p.id} icon="🎓" image={p.image_url ? resolveUrl(p.image_url) : undefined} title={pick(p, 'Title')}
-            lines={[pick(p, 'Department'), pick(p, 'Students') && `الطلبة: ${pick(p, 'Students')}`,
-              [pick(p, 'Supervisor') && `المشرف: ${pick(p, 'Supervisor')}`, pick(p, 'Year') && `السنة: ${pick(p, 'Year')}`].filter(Boolean).join('  •  '),
-              !p.IsApproved ? '⏳ بانتظار الموافقة' : '']}
-            actions={[
-              <GBtn key="r" small label="📖 قراءة" onPress={() => openFile(p.pdf_url, pick(p, 'Title'))} />,
-              can('uploads.approve') && !p.IsApproved ? <GBtn key="a" small kind="beige" label="✔ قبول" onPress={() => approve('project', p.id)} /> : null,
-              can('projects.edit') ? <GBtn key="e" small kind="beige" label="✏️ تعديل" onPress={() => openProjForm(p)} /> : null,
-              can('items.delete') ? <GBtn key="x" small kind="white" label="🗑️ حذف" onPress={() => deleteItem('project', p.id, pick(p, 'Title'))} /> : null,
-            ]} />
-        ))}
-      </>
-    );
-  };
+
+
 
   const fmtDate = (d: any) => { try { return new Date(d).toLocaleDateString('ar'); } catch (e) { return ''; } };
   const renderActivities = () => {
@@ -949,7 +659,7 @@ export default function StaffScreen() {
         {list.length === 0 ? <Empty text="لا توجد أنشطة" /> : list.map(a => (
           <Row key={a.id} icon="🏛️" image={a.image_url ? resolveUrl(a.image_url) : undefined} title={a.Title}
             lines={[fmtDate(a.ActivityDate), a.Department, a.Description]}
-            actions={[can('activities.manage') ? <GBtn key="x" small kind="white" label="🗑️ حذف" onPress={() => deleteActivity(a)} /> : null]} />
+            actions={[can('activities.manage') ? <GBtn key="e" small kind="beige" label="✏️ تعديل" onPress={() => openActForm(a)} /> : null,can('activities.manage') ? <GBtn key="x" small kind="white" label="🗑️ حذف" onPress={() => deleteActivity(a)} /> : null]} />
         ))}
       </>
     );
@@ -981,56 +691,15 @@ export default function StaffScreen() {
     );
   };
 
-  const renderDepartments = () => {
-    const list = COLLEGE_DEPARTMENTS.filter(name => match(name));
-    return (
-      <>
-        <SectionHead title={`أقسام الكلية (${list.length})`} />
-        <View style={st.departmentIntro}>
-          <Text style={st.departmentIntroTitle}>أقسام كلية العلوم</Text>
-          <Text style={st.departmentIntroText}>استعرض الأقسام والتخصصات العلمية المتاحة ضمن واجهة الموظف.</Text>
-        </View>
-        {list.length === 0 ? <Empty text="لا توجد أقسام مطابقة للبحث" /> : (
-          <View style={{ flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 12 }}>
-            {list.map((name, index) => (
-              <View key={`${name}-${index}`} style={st.departmentCard}>
-                <View style={st.departmentIcon}><Text style={{ fontSize: 25 }}>🎓</Text></View>
-                <View style={{ flex: 1 }}>
-                  <Text style={st.departmentName}>{name}</Text>
-                  <Text style={st.departmentHint}>قسم أكاديمي</Text>
-                </View>
-              </View>
-            ))}
-          </View>
-        )}
-      </>
-    );
-  };
 
   const renderPending = () => {
-    const nothing = (!can('uploads.approve') || pendingBooks.length + pendingProjects.length === 0) && (!can('participation.review') || pendingReq.length === 0);
+    const nothing = !can('participation.review') || pendingReq.length === 0;
     return (
       <>
         <SectionHead title={`الطلبات المعلقة (${pendingCount})`} />
         {nothing ? <Empty text="لا توجد طلبات معلقة 🎉" /> : null}
-        {can('uploads.approve') ? pendingBooks.map(b => (
-          <Row key={`b${b.id}`} icon="📚" image={b.image_url ? resolveUrl(b.image_url) : undefined} title={pick(b, 'Title')} lines={[`كتاب مرفوع من طالب · ${pick(b, 'Author')}`]}
-            actions={[
-              <GBtn key="r" small label="📖 معاينة" onPress={() => openFile(b.pdf_url, pick(b, 'Title'))} />,
-              <GBtn key="a" small kind="beige" label="✔ قبول ونشر" onPress={() => approve('book', b.id)} />,
-              can('items.delete') ? <GBtn key="x" small kind="white" label="✖ رفض" onPress={() => deleteItem('book', b.id, pick(b, 'Title'))} /> : null,
-            ]} />
-        )) : null}
-        {can('uploads.approve') ? pendingProjects.map(p => (
-          <Row key={`p${p.id}`} icon="🎓" image={p.image_url ? resolveUrl(p.image_url) : undefined} title={pick(p, 'Title')} lines={[`مشروع مرفوع من طالب · ${pick(p, 'Students')}`]}
-            actions={[
-              <GBtn key="r" small label="📖 معاينة" onPress={() => openFile(p.pdf_url, pick(p, 'Title'))} />,
-              <GBtn key="a" small kind="beige" label="✔ قبول ونشر" onPress={() => approve('project', p.id)} />,
-              can('items.delete') ? <GBtn key="x" small kind="white" label="✖ رفض" onPress={() => deleteItem('project', p.id, pick(p, 'Title'))} /> : null,
-            ]} />
-        )) : null}
         {can('participation.review') ? pendingReq.map(r => (
-          <Row key={`r${r.id}`} icon="🏛️" image={r.image_url ? resolveUrl(r.image_url) : undefined} title={`${r.FullName} · ${r.ActivityTitle || 'نشاط'}`}
+          <Row key={`r${r.id}`} requester={{ name: r.user_name || r.FullName, avatar: r.user_avatar }} icon="🏛️" image={(r.image_url || r.activity_image) ? resolveUrl(r.image_url || r.activity_image) : undefined} title={`${r.FullName} · ${r.ActivityTitle || 'نشاط'}`}
             lines={[r.Talent && `الموهبة: ${r.Talent}`, r.Participation]}
             actions={[
               <GBtn key="a" small label="✔ قبول" onPress={() => reviewRequest(r.id, 'Approved')} />,
@@ -1041,192 +710,56 @@ export default function StaffScreen() {
     );
   };
 
-  const renderStats = () => {
-    const byDept: any[] = stats?.by_department || [];
-    const max = Math.max(1, ...byDept.map(d => Number(d.downloads) || 0));
-    return (
-      <>
-        <SectionHead title="الإحصائيات" />
-        <View style={st.statsGrid}>
-          <StatTile icon="📚" value={stats?.books ?? books.length} label="كتب منشورة" />
-          <StatTile icon="🎓" value={stats?.projects ?? projects.length} label="مشاريع منشورة" />
-          <StatTile icon="📥" value={Number(stats?.downloads || 0).toLocaleString()} label="إجمالي التنزيلات" />
-        </View>
-        <View style={st.panel}>
-          <Text style={st.panelTitle}>التنزيلات بحسب القسم</Text>
-          {byDept.length === 0 ? <Text style={st.rowLine}>لا توجد بيانات بعد</Text> : byDept.slice(0, 12).map((d, i) => (
-            <View key={i} style={{ marginBottom: 10 }}>
-              <View style={{ flexDirection: 'row-reverse', justifyContent: 'space-between' }}>
-                <Text style={st.rowTitle}>{d.department}</Text>
-                <Text style={st.rowLine}>{d.books} كتاب · {Number(d.downloads).toLocaleString()} تنزيل</Text>
-              </View>
-              <View style={st.barBg}><View style={[st.barFill, { width: `${Math.max(3, (Number(d.downloads) / max) * 100)}%` }]} /></View>
-            </View>
-          ))}
-        </View>
-        <View style={{ flexDirection: 'row-reverse', gap: 8, flexWrap: 'wrap' }}>
-          <GBtn kind="beige" label="⬇ تقرير الكتب (Excel)" onPress={() => Linking.openURL(`${API_BASE_URL}/admin/export/books.xlsx?token=${encodeURIComponent(TOKEN)}`)} />
-          <GBtn kind="white" label="🖨️ تقرير الكتب (طباعة / PDF)" onPress={() => Linking.openURL(`${API_BASE_URL}/admin/export/books.html?token=${encodeURIComponent(TOKEN)}`)} />
-        </View>
-      </>
-    );
-  };
 
-  const content = { dashboard: renderDashboard, books: renderBooks, projects: renderProjects, activities: renderActivities, categories: renderCategories, departments: renderDepartments, pending: renderPending, stats: renderStats }[nav]();
+  const content = {
+    dashboard: () => <StaffHome go={(k: any) => go(k)} />,
+    books: () => <LibraryScreen section="الكتب الورقية" />,
+    requests: () => <LibraryScreen section="طلبات الحجز" />,
+    loans: () => <LibraryScreen section="الإعارات" initialFilter="late" />,
+    notices: () => <LibraryScreen section="الإشعارات" />,
+    submissions: () => <SubmissionsPage staff />,
+    profile: () => <ProfilePage />,
+    projects: () => <ProjectsPage staff />,
+    activities: renderActivities, categories: renderCategories, pending: renderPending,
+    stats: () => <StatsPage />,
+  }[nav]();
 
   if (loading) {
     return <SafeAreaView style={[st.container, { alignItems: 'center', justifyContent: 'center' }]}><ActivityIndicator size="large" color={S.gold} /></SafeAreaView>;
   }
 
-  const dBook = detailBook;
   return (
     <SafeAreaView style={st.container}>
       <Stack.Screen options={{ headerShown: false }} />
 
       {/* الشريط العلوي: الشعار + البحث + زر الملف الشخصي (يفتح القائمة الواحدة) */}
-      <View style={st.topbar}>
-        <TouchableOpacity style={st.profileBtn} onPress={() => setMenuOpen(!menuOpen)}>
-          <View style={[st.avatar, { overflow: 'hidden' }]}>{user?.avatar_url ? <Image source={{ uri: resolveUrl(user.avatar_url) }} style={{ width: 36, height: 36, borderRadius: 18 }} /> : <Text style={{ color: '#fff', fontWeight: '900' }}>{user?.name?.[0] || 'م'}</Text>}</View>
-          {width >= 640 ? <Text style={st.profileName} numberOfLines={1}>{user?.name || 'الموظف'}</Text> : null}
-          <Text style={{ color: S.goldDark, fontSize: 12 }}>{menuOpen ? '▲' : '▼'}</Text>
-        </TouchableOpacity>
-        <View style={st.searchBox}>
-          <TextInput style={st.searchInput} value={search} onChangeText={(v) => { setSearch(v); if (v && nav === 'dashboard') setNav('books'); }}
-            placeholder="ابحث عن كتاب، مشروع، نشاط..." placeholderTextColor="#B9AB88" />
-          <Text>🔍</Text>
-        </View>
-        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Change language" onPress={toggleLanguage} style={st.languageButton}>
-          <Text style={st.languageButtonText}>🌐 {language === 'ar' ? 'English' : 'عربي'}</Text>
-        </TouchableOpacity>
-        <Text style={st.brand} numberOfLines={1}>{width >= 560 ? 'مكتبة كلية العلوم' : '📚'}</Text>
-      </View>
-
-      {menuOpen ? (
-        <>
-          <Pressable style={[StyleSheet.absoluteFill as any, { zIndex: 40 }]} onPress={() => setMenuOpen(false)} />
-          <View style={st.menu}>
-            <ScrollView showsVerticalScrollIndicator={false}>
-              <View style={st.menuHead}>
-                <Pressable onPress={changeStaffAvatar} style={[st.avatar, { width: 54, height: 54, borderRadius: 27, overflow: 'hidden' }]}>{user?.avatar_url ? <Image source={{ uri: resolveUrl(user.avatar_url) }} style={{ width: 54, height: 54, borderRadius: 27 }} /> : <Text style={{ color: '#fff', fontWeight: '900', fontSize: 22 }}>{user?.name?.[0] || 'م'}</Text>}</Pressable>
-                <Text style={st.menuName} numberOfLines={1}>{user?.name}</Text>
-                <Text style={st.menuMail} numberOfLines={1}>{user?.email}</Text>
-                <View style={st.rolePill}><Text style={st.rolePillTxt}>📚 أمين مكتبة</Text></View>
-              </View>
-              <MenuSection title="الصفحات" items={pages} />
-              <MenuSection title="إضافة وإدارة" items={quick} />
-              <MenuSection title="حسابي" items={account} />
-              <TouchableOpacity style={st.logoutRow} onPress={logout}>
-                <Text style={{ fontSize: 17 }}>🚪</Text><Text style={[st.menuTxt, { color: S.goldDark }]}>تسجيل الخروج</Text>
-              </TouchableOpacity>
-            </ScrollView>
-          </View>
-        </>
-      ) : null}
-
-      <View style={{ flex: 1, flexDirection: 'row-reverse' }}>
-        {width >= 900 ? <View style={{ width: 220, margin: 12, padding: 12, backgroundColor: '#FFFDF5', borderWidth: 1, borderColor: S.border, borderRadius: 18, gap: 7 }}>
-          <Text style={{ color: S.goldDark, fontWeight: '900', fontSize: 16, textAlign: 'right' }}>Staff dashboard / لوحة الموظف</Text>
-          {pages.map(item => <TouchableOpacity key={item.label} onPress={item.onPress} style={{ flexDirection: 'row-reverse', alignItems: 'center', padding: 10, borderRadius: 11, backgroundColor: item.active ? S.beige : '#FFFFFF' }}><Text style={{ marginLeft: 8 }}>{item.icon}</Text><Text style={{ flex: 1, textAlign: 'right', color: S.goldDark, fontWeight: '800' }}>{item.label}</Text>{item.badge !== undefined ? <Text style={{ color: S.muted, fontSize: 11 }}>{item.badge}</Text> : null}</TouchableOpacity>)}
-        </View> : null}
-      <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 60 }} showsVerticalScrollIndicator={false}>
-        {nav !== 'dashboard' ? <TouchableOpacity onPress={() => go('dashboard')} style={{ alignSelf: 'flex-end', marginBottom: 10, backgroundColor: '#FFF3D1', borderWidth: 1, borderColor: S.gold, borderRadius: 12, paddingHorizontal: 16, paddingVertical: 10 }}><Text style={{ color: S.goldDark, fontWeight: '900' }}>↩ العودة إلى لوحة الموظف</Text></TouchableOpacity> : null}
-        <View style={{ width: '100%', maxWidth: 1100, alignSelf: 'center' }}>{content}</View>
-      </ScrollView>
-      </View>
+      <Shell logo={require('../../assets/images/مكتبة .png')} roleLabel="بوابة أمين المكتبة" user={user}
+        menu={pages.map(p => ({ key: p.label, label: p.label, badge: p.badge, active: p.active, onPress: p.onPress }))}
+        search={search} onSearch={(v) => { setSearch(v); if (v && nav === 'dashboard') setNav('books'); }}
+        account={account.map(a => ({ label: a.label, onPress: a.onPress }))} onLogout={logout} onBell={() => go('notices')}
+        onLang={toggleLanguage} langLabel={language === 'ar' ? 'English' : 'عربي'}>
+        {content}
+      </Shell>
 
       {/* تفاصيل الكتاب */}
-      <Modal visible={!!dBook} transparent animationType="fade" onRequestClose={() => setDetailBook(null)}>
-        <View style={st.overlay}>
-          {dBook ? (
-            <View style={st.modalBox}>
-              <ScrollView showsVerticalScrollIndicator={false}>
-                <View style={{ flexDirection: 'row-reverse', gap: 14 }}>
-                  <View style={[st.coverFrame, { width: 120, height: 170 }]}>
-                    {dBook.image_url ? <Image source={{ uri: resolveUrl(dBook.image_url) }} style={{ width: '100%', height: '100%' }} resizeMode="cover" /> : <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: S.beige2 }}><Text style={{ fontSize: 36 }}>📘</Text></View>}
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={st.modalTitle}>{dBook.Title}</Text>
-                    <Text style={st.rowLine}>{dBook.Author || '—'}</Text>
-                    <Text style={st.rowLine}>📅 تاريخ الإصدار: {dBook.PublicationDate || dBook.PublicationYear || 'غير محدد'}</Text>
-                    <Text style={st.rowLine}>{[dBook.Department, dBook.CategoryName].filter(Boolean).join('  •  ')}</Text>
-                    <Text style={st.rowLine}>⬇ {dBook.DownloadsCount || 0} تنزيل</Text>
-                    <Text style={st.rowLine}>{dBook.IsApproved ? '✔ منشور' : '⏳ بانتظار الموافقة'}{dBook.pdf_url ? '' : ' · بدون ملف'}</Text>
-                    {dBook.ISBN ? <Text style={st.rowLine}>ISBN: {dBook.ISBN}</Text> : null}
-                  </View>
-                </View>
-                <View style={{ flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 8, marginTop: 16 }}>
-                  <GBtn label="📖 قراءة" onPress={() => openFile(dBook.pdf_url, dBook.Title)} />
-                  {can('uploads.approve') && !dBook.IsApproved ? <GBtn kind="beige" label="✔ قبول ونشر" onPress={() => approve('book', dBook.id)} /> : null}
-                  {can('books.edit') ? <GBtn kind="beige" label="✏️ تعديل" onPress={() => openBookForm(dBook)} /> : null}
-                  {can('items.delete') ? <GBtn kind="white" label="🗑️ حذف" onPress={() => deleteItem('book', dBook.id, dBook.Title)} /> : null}
-                  <GBtn kind="white" label="إغلاق" onPress={() => setDetailBook(null)} />
-                </View>
-              </ScrollView>
-            </View>
-          ) : null}
-        </View>
-      </Modal>
 
       {/* نموذج الكتاب */}
-      <ModalBox visible={bookModal} onClose={() => setBookModal(false)} title={editingBookId ? '✏️ تعديل الكتاب' : '➕ إضافة كتاب'}>
-        <Field label="عنوان الكتاب *" value={bTitle} onChangeText={setBTitle} />
-        <Field label="المؤلف" value={bAuthor} onChangeText={setBAuthor} />
-        <Field label="ISBN (اختياري)" value={bIsbn} onChangeText={setBIsbn} />
-        <Text style={st.label}>سنة النشر *</Text>
-        <Chips items={Array.from({ length: new Date().getFullYear() - 1950 + 1 }, (_, i) => String(new Date().getFullYear() - i)).map(y => ({ k: y, label: y }))} selected={String(bIssueDate).slice(0,4)} onSelect={(y: string) => setBIssueDate(y + '-01-01')} />
-        
-        <Text style={st.label}>أقسام المكتبة</Text>
-        <Chips items={[{ k: null, label: 'بدون' }, ...categories.map(c => ({ k: c.id, label: c.Name }))]} selected={bCat} onSelect={setBCat} />
-        <View style={st.fileBox}>
-          <GBtn kind="beige" small label={bFile ? '📄 تغيير الملف' : '📄 اختيار ملف الكتاب (PDF)'} onPress={() => pickDoc(setBFile)} />
-          <Text style={st.rowLine}>{bFile ? bFile.name : (editingBookId ? 'اتركه فارغاً للإبقاء على الملف الحالي' : 'لم يُختر ملف')}</Text>
-        </View>
-        <View style={st.fileBox}>
-          <GBtn kind="beige" small label={bImage ? '🖼️ تغيير الغلاف' : '🖼️ صورة غلاف (اختياري)'} onPress={() => pickImg(setBImage)} />
-          <Text style={st.rowLine}>{bImage ? 'تم اختيار صورة الغلاف' : 'إن لم تختر صورة، يُؤخذ الغلاف تلقائياً من أول صفحة في ملف PDF'}</Text>
-        </View>
-        <View style={{ flexDirection: 'row-reverse', gap: 8, marginBottom: 10 }}>
-          <GBtn small kind={bAvail ? 'gold' : 'white'} label="✔ متاح" onPress={() => setBAvail(true)} style={{ flex: 1 }} />
-          <GBtn small kind={!bAvail ? 'gold' : 'white'} label="⛔ غير متاح" onPress={() => setBAvail(false)} style={{ flex: 1 }} />
-        </View>
-        {!bAvail ? <Field label="سبب عدم التوفر (يظهر للطالب)" value={bNote} onChangeText={setBNote} /> : null}
-        <GBtn label={saving ? 'جاري الحفظ...' : 'حفظ'} onPress={saving ? undefined : saveBook} disabled={saving} />
-      </ModalBox>
 
       {/* نموذج المشروع */}
-      <ModalBox visible={projModal} onClose={() => setProjModal(false)} title={editingProjId ? '✏️ تعديل المشروع' : '➕ إضافة مشروع تخرج'}>
-        <Field label="عنوان المشروع *" value={pTitle} onChangeText={setPTitle} />
-        <Field label="الطلبة" value={pStudents} onChangeText={setPStudents} />
-        <Field label="المشرف" value={pSupervisor} onChangeText={setPSupervisor} />
-        <Text style={st.label}>سنة المشروع *</Text>
-        <Chips items={Array.from({ length: new Date().getFullYear() - 1950 + 1 }, (_, i) => String(new Date().getFullYear() - i)).map(y => ({ k: y, label: y }))} selected={pYear} onSelect={setPYear} />
-        <Text style={st.label}>القسم</Text>
-        <Chips items={DEPARTMENTS.map(d => ({ k: d, label: d }))} selected={pDept} onSelect={setPDept} />
-        <View style={st.fileBox}>
-          <GBtn kind="beige" small label={pFile ? '📄 تغيير الملف' : '📄 ملف المشروع (PDF)'} onPress={() => pickDoc(setPFile)} />
-          <Text style={st.rowLine}>{pFile ? pFile.name : (editingProjId ? 'اتركه فارغاً للإبقاء على الملف الحالي' : 'لم يُختر ملف')}</Text>
-        </View>
-        <View style={st.fileBox}>
-          <GBtn kind="beige" small label={pImage ? '🖼️ تغيير الصورة' : '🖼️ صورة (اختياري)'} onPress={() => pickImg(setPImage)} />
-        </View>
-        <GBtn label={saving ? 'جاري الحفظ...' : 'حفظ'} onPress={saving ? undefined : saveProject} disabled={saving} />
-      </ModalBox>
 
       {/* نموذج النشاط */}
-      <ModalBox visible={actModal} onClose={() => setActModal(false)} title="➕ إضافة نشاط">
+      <ModalBox visible={actModal} onClose={() => setActModal(false)} title={editingActivityId ? "✏️ تعديل نشاط" : "➕ إضافة نشاط"} footer={<GBtn label={saving ? 'جاري النشر...' : 'نشر'} onPress={saving ? undefined : saveActivity} disabled={saving} />}>
         <Field label="عنوان النشاط *" value={aTitle} onChangeText={setATitle} />
         <Field label="الوصف" value={aDesc} onChangeText={setADesc} multiline />
         <Field label="التاريخ (YYYY-MM-DD)" value={aDate} onChangeText={setADate} />
         <Field label="القسم (اختياري)" value={aDept} onChangeText={setADept} />
         <View style={st.fileBox}><GBtn kind="beige" small label={aImage ? '🖼️ تغيير الصورة' : '🖼️ صورة (اختياري)'} onPress={() => pickImg(setAImage)} /></View>
-        <GBtn label={saving ? 'جاري النشر...' : 'نشر'} onPress={saving ? undefined : saveActivity} disabled={saving} />
       </ModalBox>
 
       {/* نموذج القسم */}
-      <ModalBox visible={catModal} onClose={() => setCatModal(false)} title={editingCatId ? '✏️ تعديل القسم' : '➕ إضافة قسم'}>
+      <ModalBox visible={catModal} onClose={() => setCatModal(false)} title={editingCatId ? '✏️ تعديل القسم' : '➕ إضافة قسم'} footer={<GBtn label={saving ? 'جاري الحفظ...' : 'حفظ'} onPress={saving ? undefined : saveCategory} disabled={saving} />}>
         <Field label="اسم القسم *" value={cName} onChangeText={setCName} />
         <View style={st.fileBox}><GBtn kind="beige" small label={cImage ? '🖼️ تغيير الصورة' : '🖼️ صورة (اختياري)'} onPress={() => pickImg(setCImage)} /></View>
-        <GBtn label={saving ? 'جاري الحفظ...' : 'حفظ'} onPress={saving ? undefined : saveCategory} disabled={saving} />
       </ModalBox>
 
       {/* كلمة المرور */}
@@ -1252,99 +785,90 @@ export default function StaffScreen() {
       {/* بطاقتي */}
       <ModalBox visible={qrModal} onClose={() => setQrModal(false)} title="🪪 بطاقتي">
         <View style={{ alignItems: 'center', padding: 8 }}>
-          <View style={st.qrFrame}>{myQr ? <QRCode value={myQr} size={210} color="#8A6A2A" /> : <ActivityIndicator color={S.gold} />}</View>
-          <Text style={[st.menuName, { marginTop: 12 }]}>{user?.name}</Text>
-          <Text style={st.menuMail}>{user?.email}</Text>
-          <View style={st.rolePill}><Text style={st.rolePillTxt}>📚 أمين مكتبة</Text></View>
+          <MemberCard member={{ id: user?.id, name: user?.name, email: user?.email, role: user?.role || 'Librarian', qr: myQr, avatar_url: user?.avatar_url }} />
+          <View style={{ height: 12 }} />
+          <Field label="اسم الموظف" value={profileName} onChangeText={setProfileName} />
+          <Field label="البريد الإلكتروني" value={profileEmail} onChangeText={setProfileEmail} keyboardType="email-address" />
+          <GBtn kind="beige" label="💾 تحديث البيانات" onPress={saveProfile} />
         </View>
         <GBtn kind="beige" label="إغلاق" onPress={() => setQrModal(false)} />
       </ModalBox>
 
       {/* قارئ الملفات (ويب) */}
-      <Modal visible={viewer !== null} animationType="fade" onRequestClose={() => setViewer(null)}>
-        <View style={{ flex: 1, backgroundColor: '#2B2415' }}>
-          <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 8, padding: 10, backgroundColor: S.beige }}>
-            <Text style={[st.modalTitle, { flex: 1, marginBottom: 0 }]} numberOfLines={1}>{viewer?.title}</Text>
-            <GBtn small label="↗ فتح في تبويب" onPress={() => viewer && Linking.openURL(viewer.url)} />
-            <GBtn small kind="white" label="✕ إغلاق" onPress={() => setViewer(null)} />
-          </View>
-          {viewer && Platform.OS === 'web' ? React.createElement('iframe', { src: viewer.url, style: { flex: 1, width: '100%', border: 'none', background: '#fff' } }) : null}
-        </View>
-      </Modal>
     </SafeAreaView>
   );
 }
 
 const st = StyleSheet.create({
-  container: { flex: 1, backgroundColor: S.bg },
-  topbar: { flexDirection: 'row-reverse', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: '#FFFFFF', borderBottomWidth: 1, borderBottomColor: S.border, zIndex: 20 },
-  brand: { fontSize: 16, fontWeight: '900', color: S.goldDark },
+  container: { flex: 1, backgroundColor: S.bg, ...(Platform.OS === 'web' ? ({ height: '100%', overflow: 'hidden' } as any) : {}) },
+  topbar: { flexDirection: 'row-reverse', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 10, backgroundColor: '#FCF9F3', borderBottomWidth: 1, borderBottomColor: S.border, zIndex: 20 },
+  brand: { fontSize: 18, fontWeight: '900', color: S.goldDark },
   searchBox: { flex: 1, flexDirection: 'row-reverse', alignItems: 'center', gap: 8, backgroundColor: S.beige, borderRadius: 14, borderWidth: 1, borderColor: S.border, paddingHorizontal: 12 },
-  searchInput: { flex: 1, textAlign: 'right', paddingVertical: 9, fontSize: 14, color: S.text },
+  searchInput: { flex: 1, textAlign: 'right', paddingVertical: 9, fontSize: 16, color: S.text },
   profileBtn: { flexDirection: 'row-reverse', alignItems: 'center', gap: 8, backgroundColor: S.beige, borderWidth: 1, borderColor: S.gold, borderRadius: 24, paddingVertical: 4, paddingHorizontal: 6 },
   profileName: { color: S.goldDark, fontWeight: '800', maxWidth: 120 },
-  avatar: { width: 36, height: 36, borderRadius: 18, backgroundColor: S.gold, alignItems: 'center', justifyContent: 'center' },
-  menu: { position: 'absolute', top: 62, right: 12, width: 320, maxWidth: '92%', maxHeight: '82%', backgroundColor: '#FFFFFF', borderRadius: 20, borderWidth: 1, borderColor: S.border, paddingBottom: 6, zIndex: 50, elevation: 12, shadowColor: '#8A6A2A', shadowOpacity: 0.25, shadowRadius: 18, shadowOffset: { width: 0, height: 8 } },
-  menuHead: { alignItems: 'center', padding: 20, backgroundColor: '#F7EED9', borderTopLeftRadius: 20, borderTopRightRadius: 20, borderBottomWidth: 1, borderBottomColor: S.border },
-  menuName: { fontSize: 16, fontWeight: '900', color: S.goldDark, marginTop: 8 },
-  menuMail: { fontSize: 12, color: S.muted, marginTop: 2 },
-  rolePill: { marginTop: 8, backgroundColor: '#FFFFFF', borderColor: S.gold, borderWidth: 1, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 3 },
-  rolePillTxt: { color: S.goldDark, fontWeight: '800', fontSize: 12 },
-  menuSection: { fontSize: 12, fontWeight: '900', color: S.muted, textAlign: 'right', paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4 },
+  avatar: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#EBDDC0', borderWidth: 1, borderColor: '#D6B76D', alignItems: 'center', justifyContent: 'center' },
+  menu: { position: 'absolute', top: 62, right: 12, width: 320, maxWidth: '92%', maxHeight: '82%', backgroundColor: '#FCF9F3', borderRadius: 20, borderWidth: 1, borderColor: S.border, paddingBottom: 6, zIndex: 50, elevation: 12, shadowColor: '#80633B', shadowOpacity: 0.25, shadowRadius: 18, shadowOffset: { width: 0, height: 8 } },
+  menuHead: { alignItems: 'center', padding: 20, backgroundColor: '#F6EFE2', borderTopLeftRadius: 20, borderTopRightRadius: 20, borderBottomWidth: 1, borderBottomColor: S.border },
+  menuName: { fontSize: 18, fontWeight: '900', color: S.goldDark, marginTop: 8 },
+  menuMail: { fontSize: 14, color: S.muted, marginTop: 2 },
+  rolePill: { marginTop: 8, backgroundColor: '#FCF9F3', borderColor: S.gold, borderWidth: 1, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 3 },
+  rolePillTxt: { color: S.goldDark, fontWeight: '800', fontSize: 14 },
+  menuSection: { fontSize: 14, fontWeight: '900', color: S.muted, textAlign: 'right', paddingHorizontal: 16, paddingTop: 12, paddingBottom: 4 },
   menuItem: { flexDirection: 'row-reverse', alignItems: 'center', gap: 12, marginHorizontal: 10, marginVertical: 2, paddingVertical: 13, paddingHorizontal: 12, borderRadius: 14, borderWidth: 1, borderColor: 'transparent' },
-  menuItemOn: { backgroundColor: S.gold, borderColor: S.goldDark },
-  menuTxt: { flex: 1, textAlign: 'right', fontWeight: '700', fontSize: 14, color: S.text },
+  menuItemOn: { backgroundColor: '#F1E5CC', borderColor: '#C9A24A' },
+  menuTxt: { flex: 1, textAlign: 'right', fontWeight: '700', fontSize: 16, color: S.text },
   menuBadge: { minWidth: 26, paddingHorizontal: 6, paddingVertical: 1, borderRadius: 10, backgroundColor: S.beige2, alignItems: 'center' },
-  menuBadgeTxt: { fontSize: 11, fontWeight: '900', color: S.goldDark },
-  logoutRow: { flexDirection: 'row-reverse', alignItems: 'center', gap: 10, margin: 10, marginTop: 14, padding: 14, borderRadius: 14, backgroundColor: '#FFF3E8', borderWidth: 1, borderColor: '#E8C6A8' },
-  hero: { backgroundColor: S.gold, borderRadius: 20, padding: 20, marginBottom: 14 },
-  heroTitle: { color: '#fff', fontSize: 22, fontWeight: '900', textAlign: 'right' },
-  heroSub: { color: '#FFF3D1', marginTop: 4, textAlign: 'right' },
+  menuBadgeTxt: { fontSize: 13, fontWeight: '900', color: S.goldDark },
+  logoutRow: { flexDirection: 'row-reverse', alignItems: 'center', gap: 10, margin: 10, marginTop: 14, padding: 14, borderRadius: 14, backgroundColor: '#F6EFE2', borderWidth: 1, borderColor: '#D4B46A' },
+  hero: { backgroundColor: '#F6EFE2', borderWidth: 1, borderColor: '#D4B46A', borderRadius: 20, padding: 20, marginBottom: 14 },
+  heroTitle: { color: '#382D20', fontSize: 22, fontWeight: '900', textAlign: 'right' },
+  heroSub: { color: '#F1E5CC', marginTop: 4, textAlign: 'right' },
   statsGrid: { flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 10, marginBottom: 14 },
-  stat: { flexGrow: 1, flexBasis: 150, backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 1, borderColor: S.border, padding: 14, alignItems: 'center' },
+  stat: { flexGrow: 1, flexBasis: 150, backgroundColor: '#FCF9F3', borderRadius: 18, borderWidth: 1, borderColor: S.border, padding: 15, alignItems: 'center', shadowColor: '#8A7658', shadowOpacity: 0.05, shadowRadius: 10, shadowOffset: { width: 0, height: 3 }, elevation: 1 },
   statNum: { fontSize: 24, fontWeight: '900', color: S.goldDark, marginTop: 4 },
-  statLabel: { fontSize: 13, color: S.muted, fontWeight: '700' },
-  panel: { backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 1, borderColor: S.border, padding: 14, marginBottom: 14 },
-  panelTitle: { fontSize: 16, fontWeight: '900', color: S.goldDark, textAlign: 'right', marginBottom: 10 },
+  statLabel: { fontSize: 15, color: S.muted, fontWeight: '700' },
+  panel: { backgroundColor: '#FCF9F3', borderRadius: 20, borderWidth: 1, borderColor: S.border, padding: 16, marginBottom: 14, shadowColor: '#8A7658', shadowOpacity: 0.06, shadowRadius: 12, shadowOffset: { width: 0, height: 4 }, elevation: 2 },
+  panelTitle: { fontSize: 18, fontWeight: '900', color: S.goldDark, textAlign: 'right', marginBottom: 10 },
   sectionHead: { flexDirection: 'row-reverse', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
   sectionTitle: { fontSize: 18, fontWeight: '900', color: S.goldDark, textAlign: 'right' },
-  empty: { alignItems: 'center', padding: 30, backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 1, borderColor: S.border },
-  rowCard: { flexDirection: 'row-reverse', backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 1, borderColor: S.border, padding: 10, marginBottom: 10 },
-  categoryCard: { width: 190, maxWidth: '48%', backgroundColor: '#FFFFFF', borderRadius: 18, borderWidth: 1, borderColor: S.border, padding: 10, alignItems: 'center' },
+  empty: { alignItems: 'center', padding: 30, backgroundColor: '#FCF9F3', borderRadius: 16, borderWidth: 1, borderColor: S.border },
+  rowCard: { flexDirection: 'row-reverse', backgroundColor: '#FCF9F3', borderRadius: 16, borderWidth: 1, borderColor: S.border, padding: 10, marginBottom: 10 },
+  categoryCard: { width: 190, maxWidth: '48%', backgroundColor: '#FCF9F3', borderRadius: 18, borderWidth: 1, borderColor: S.border, padding: 10, alignItems: 'center' },
   categoryImage: { width: '100%', height: 126, borderRadius: 13, backgroundColor: S.beige2, marginBottom: 8 },
-  departmentIntro: { backgroundColor: '#F7EED9', borderRadius: 18, borderWidth: 1, borderColor: S.border, padding: 16, marginBottom: 14 },
+  departmentIntro: { backgroundColor: '#F6EFE2', borderRadius: 18, borderWidth: 1, borderColor: S.border, padding: 16, marginBottom: 14 },
   departmentIntroTitle: { color: S.goldDark, fontSize: 18, fontWeight: '900', textAlign: 'right' },
-  departmentIntroText: { color: S.muted, fontSize: 13, textAlign: 'right', marginTop: 5, lineHeight: 21 },
-  departmentCard: { width: 250, maxWidth: '100%', flexGrow: 1, flexBasis: 220, flexDirection: 'row-reverse', alignItems: 'center', gap: 12, padding: 14, backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 1, borderColor: S.border },
+  departmentIntroText: { color: S.muted, fontSize: 15, textAlign: 'right', marginTop: 5, lineHeight: 21 },
+  departmentCard: { width: 250, maxWidth: '100%', flexGrow: 1, flexBasis: 220, flexDirection: 'row-reverse', alignItems: 'center', gap: 12, padding: 14, backgroundColor: '#FCF9F3', borderRadius: 16, borderWidth: 1, borderColor: S.border },
   departmentIcon: { width: 48, height: 48, borderRadius: 15, backgroundColor: S.beige, borderWidth: 1, borderColor: S.border, alignItems: 'center', justifyContent: 'center' },
-  departmentName: { color: S.goldDark, fontSize: 14, fontWeight: '900', textAlign: 'right' },
-  departmentHint: { color: S.muted, fontSize: 11, textAlign: 'right', marginTop: 4 },
+  departmentName: { color: S.goldDark, fontSize: 16, fontWeight: '900', textAlign: 'right' },
+  departmentHint: { color: S.muted, fontSize: 13, textAlign: 'right', marginTop: 4 },
   departmentMiniChip: { backgroundColor: S.beige, borderColor: S.border, borderWidth: 1, borderRadius: 18, paddingHorizontal: 11, paddingVertical: 8 },
-  departmentMiniText: { color: S.goldDark, fontSize: 12, fontWeight: '800', textAlign: 'right' },
-  rowThumb: { width: 70, height: 92, borderRadius: 10, backgroundColor: S.beige2 },
-  rowTitle: { fontSize: 15, fontWeight: '900', color: S.goldDark, textAlign: 'right' },
-  rowLine: { fontSize: 13, color: S.muted, textAlign: 'right', marginTop: 2 },
-  coverFrame: { borderRadius: 8, overflow: 'hidden', backgroundColor: S.beige2, borderWidth: 1, borderColor: S.border, shadowColor: '#5A4824', shadowOpacity: 0.28, shadowRadius: 8, shadowOffset: { width: 0, height: 4 }, elevation: 4 },
+  departmentMiniText: { color: S.goldDark, fontSize: 14, fontWeight: '800', textAlign: 'right' },
+  rowThumb: { width: 92, height: 124, borderRadius: 10, backgroundColor: S.beige2 },
+  rowTitle: { fontSize: 17, fontWeight: '900', color: S.goldDark, textAlign: 'right' },
+  rowLine: { fontSize: 15, color: S.muted, textAlign: 'right', marginTop: 2 },
+  coverFrame: { borderRadius: 8, overflow: 'hidden', backgroundColor: S.beige2, borderWidth: 1, borderColor: S.border, shadowColor: '#382D20', shadowOpacity: 0.28, shadowRadius: 8, shadowOffset: { width: 0, height: 4 }, elevation: 4 },
   ribbon: { position: 'absolute', top: 6, left: 0, backgroundColor: S.goldDark, paddingHorizontal: 8, paddingVertical: 2, borderTopRightRadius: 8, borderBottomRightRadius: 8 },
-  ribbonTxt: { color: '#fff', fontSize: 10, fontWeight: '800' },
-  dlDot: { position: 'absolute', bottom: 6, right: 6, backgroundColor: '#FFFFFFE6', borderRadius: 10, paddingHorizontal: 6, paddingVertical: 1 },
-  dlDotTxt: { fontSize: 10, fontWeight: '800', color: S.goldDark },
-  tileTitle: { fontSize: 13, fontWeight: '900', color: S.text, textAlign: 'center', marginTop: 8 },
-  tileAuthor: { fontSize: 11, color: S.muted, textAlign: 'center', marginTop: 2 },
-  tileDate: { fontSize: 10, color: S.goldDark, textAlign: 'center', marginTop: 3, fontWeight: '700' },
+  ribbonTxt: { color: '#fff', fontSize: 12, fontWeight: '800' },
+  dlDot: { position: 'absolute', bottom: 6, right: 6, backgroundColor: '#FCF9F3E6', borderRadius: 10, paddingHorizontal: 6, paddingVertical: 1 },
+  dlDotTxt: { fontSize: 12, fontWeight: '800', color: S.goldDark },
+  tileTitle: { fontSize: 15, fontWeight: '900', color: S.text, textAlign: 'center', marginTop: 8 },
+  tileAuthor: { fontSize: 13, color: S.muted, textAlign: 'center', marginTop: 2 },
+  tileDate: { fontSize: 12, color: S.goldDark, textAlign: 'center', marginTop: 3, fontWeight: '700' },
   overlay: { flex: 1, backgroundColor: 'rgba(90,72,36,0.45)', alignItems: 'center', justifyContent: 'center', padding: 14 },
-  modalBox: { width: '100%', maxWidth: 560, maxHeight: '92%', backgroundColor: '#FFFDF5', borderRadius: 22, padding: 16, borderWidth: 1, borderColor: S.border },
+  modalBox: { width: '100%', maxWidth: 560, maxHeight: '92%', backgroundColor: '#FCF9F3', borderRadius: 22, padding: 16, borderWidth: 1, borderColor: S.border },
   modalTitle: { fontSize: 18, fontWeight: '900', color: S.goldDark, textAlign: 'right', marginBottom: 6 },
   closeX: { width: 32, height: 32, borderRadius: 16, backgroundColor: S.beige2, alignItems: 'center', justifyContent: 'center' },
-  label: { fontSize: 13, fontWeight: '800', color: S.goldDark, textAlign: 'right', marginBottom: 4 },
-  input: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: S.border, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14, color: S.text, textAlign: 'right' },
+  label: { fontSize: 15, fontWeight: '800', color: S.goldDark, textAlign: 'right', marginBottom: 4 },
+  input: { backgroundColor: '#FCF9F3', borderWidth: 1, borderColor: S.border, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16, color: S.text, textAlign: 'right' },
   chip: { paddingVertical: 7, paddingHorizontal: 12, borderRadius: 18, backgroundColor: S.beige, borderWidth: 1, borderColor: S.border },
-  chipOn: { backgroundColor: S.gold, borderColor: S.goldDark },
-  chipTxt: { fontSize: 12.5, fontWeight: '800', color: S.goldDark },
+  chipOn: { backgroundColor: '#F1E5CC', borderColor: '#C9A24A' },
+  chipTxt: { fontSize: 14.5, fontWeight: '800', color: S.goldDark },
   fileBox: { marginBottom: 10, gap: 6, alignItems: 'flex-end' },
   barBg: { height: 8, borderRadius: 6, backgroundColor: S.beige2, marginTop: 4, overflow: 'hidden' },
   barFill: { height: 8, borderRadius: 6, backgroundColor: S.gold },
-  qrFrame: { padding: 12, backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 2, borderColor: S.gold },
-  languageButton: { backgroundColor: '#FFF3D1', borderWidth: 1, borderColor: '#D4AF37', borderRadius: 12, paddingHorizontal: 11, paddingVertical: 8, marginHorizontal: 6 },
-  languageButtonText: { color: '#6F5424', fontSize: 13, fontWeight: '900' },
+  qrFrame: { padding: 12, backgroundColor: '#FCF9F3', borderRadius: 16, borderWidth: 2, borderColor: S.gold },
+  languageButton: { backgroundColor: '#F1E5CC', borderWidth: 1, borderColor: '#D6B76D', borderRadius: 12, paddingHorizontal: 11, paddingVertical: 8, marginHorizontal: 6 },
+  languageButtonText: { color: '#6F5424', fontSize: 15, fontWeight: '900' },
 });

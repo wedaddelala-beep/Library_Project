@@ -54,3 +54,9 @@ Join our community of developers creating universal apps.
 
 - [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
 - [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+
+## تشغيل الواجهة على الويب والهاتف
+
+الواجهة مبنية بـExpo وتدعم الويب وAndroid وiOS. لتشغيل نسخة الويب استخدم `npm run web`، وللهاتف استخدم `npx expo start` ثم افتح المشروع على الجهاز أو المحاكي.
+
+عند النشر، أضف متغير البيئة `EXPO_PUBLIC_API_URL` بعنوان الخادم الكامل، مثل `https://library.example.edu`، مع تفعيل HTTPS على الخادم أو الوكيل العكسي. أثناء التطوير المحلي يُكتشف عنوان الجهاز تلقائياً.

@@ -1,10 +1,11 @@
+import { SERVER_URL as SHARED_SERVER_URL, API_BASE_URL as SHARED_API_BASE_URL } from '../lib/server';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Animated, Easing, Image, Linking, Modal, Platform, Pressable, StyleSheet, Text, View, useWindowDimensions,
+  Animated, Easing, Image, Linking, Modal, Platform, Pressable, StyleSheet, View, useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView, ScrollView } from 'react-native';
 import { Stack, useRouter, useFocusEffect } from 'expo-router';
-import Constants from 'expo-constants';
+import { Text } from '../lib/gold-ui';
 
 /**
  * صفحة "التعريف بالمكتبة والكلية" للضيف والطالب. الملف نفسه (about.tsx) يحتوي المكوّن والصفحة التي تجلب البيانات.
@@ -35,14 +36,14 @@ export const ACHIEVEMENTS: { icon: string; title: string; text: string }[] = [
   { icon: '📚', title: 'المكتبة الرقمية', text: 'إطلاق نظام إلكتروني للمكتبة: كتب ومراجع ومشاريع تخرج وبطاقات عضوية رقمية بـ QR.' },
 ];
 
-const GOLD = '#B8893A';
-const GOLD_DARK = '#8A6A2A';
-const GOLD_LIGHT = '#D4AF37';
-const BEIGE = '#FBF4E2';
-const BEIGE_SOFT = '#FFF9EA';
-const BORDER = '#E8D5A6';
-const TEXT = '#5A4824';
-const MUTED = '#9A8860';
+const GOLD = '#9C7638';
+const GOLD_DARK = '#6F552F';
+const GOLD_LIGHT = '#C4A258';
+const BEIGE = '#FFFFFF';
+const BEIGE_SOFT = '#FCF9F3';
+const BORDER = '#D4B46A';
+const TEXT = '#382D20';
+const MUTED = '#6B5D49';
 const ND = Platform.OS !== 'web';
 
 function FadeUp({ children, delay = 0, style }: { children: React.ReactNode; delay?: number; style?: any }) {
@@ -97,7 +98,7 @@ function GoldButton({ label, onPress, variant = 'gold', small = false }: { label
         onLayout={(e) => setW(e.nativeEvent.layout.width)}
         style={[
           pb.btn, small && { paddingVertical: 7, paddingHorizontal: 14 },
-          gold ? { backgroundColor: GOLD, borderColor: 'rgba(255,248,225,0.7)' } : { backgroundColor: '#FFF3D1', borderColor: GOLD },
+          gold ? { backgroundColor: '#F1E5CC', borderColor: '#D6B76D' } : { backgroundColor: '#FFFFFF', borderColor: '#D4B46A' },
           { transform: [{ scale }] },
         ]}>
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, { borderRadius: 14, overflow: 'hidden' }]}>
@@ -108,7 +109,7 @@ function GoldButton({ label, onPress, variant = 'gold', small = false }: { label
             transform: [{ translateX: sweep.interpolate({ inputRange: [0, 1], outputRange: [-w * 0.4, w * 1.2] }) }, { rotate: '20deg' }],
           }} />
         </View>
-        <Text style={[pb.txt, { color: gold ? '#FFFFFF' : GOLD_DARK }, small && { fontSize: 14 }]}>{label}</Text>
+        <Text style={[pb.txt, { color: gold ? '#6B4E1E' : GOLD_DARK }, small && { fontSize: 14 }]}>{label}</Text>
       </Animated.View>
     </Pressable>
   );
@@ -119,33 +120,55 @@ const pb = StyleSheet.create({
   txt: { fontWeight: '900', fontSize: 15 },
 });
 
+const PLATFORM_SVG: Record<string, string> = {
+  windows: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='#0078D4' d='M2 3.6 10.5 2.4v8.1H2zM11.5 2.3 22 .8v9.7H11.5zM2 11.5h8.5v8.1L2 18.4zM11.5 11.5H22v11.7l-10.5-1.5z'/></svg>",
+  android: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><g fill='#3DDC84'><path d='M4.5 9.5h15a7.5 7.5 0 0 0-15 0z'/><rect x='4.5' y='10.5' width='15' height='8' rx='2'/><rect x='1.5' y='10.5' width='2' height='6' rx='1'/><rect x='20.5' y='10.5' width='2' height='6' rx='1'/><rect x='8' y='17' width='2.6' height='4.5' rx='1.3'/><rect x='13.4' y='17' width='2.6' height='4.5' rx='1.3'/></g><path stroke='#3DDC84' stroke-width='1.2' stroke-linecap='round' d='M8 3.2 9.3 5.3M16 3.2 14.7 5.3'/><circle cx='9.3' cy='7.3' r='.9' fill='#fff'/><circle cx='14.7' cy='7.3' r='.9' fill='#fff'/></svg>",
+  apple: "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='#1D1D1F' d='M18.71 19.5C17.88 20.74 17 21.95 15.66 21.97C14.32 22 13.89 21.18 12.37 21.18C10.84 21.18 10.37 21.95 9.1 22C7.79 22.05 6.8 20.68 5.96 19.47C4.25 17 2.94 12.45 4.7 9.39C5.57 7.87 7.13 6.91 8.82 6.88C10.1 6.86 11.32 7.75 12.11 7.75C12.89 7.75 14.37 6.68 15.92 6.84C16.57 6.87 18.39 7.1 19.56 8.82C19.47 8.88 17.39 10.1 17.41 12.63C17.44 15.65 20.06 16.66 20.09 16.67C20.06 16.74 19.67 18.11 18.71 19.5M13 3.5C13.73 2.67 14.94 2.04 15.94 2C16.07 3.17 15.6 4.35 14.9 5.19C14.21 6.04 13.07 6.7 11.95 6.61C11.8 5.46 12.36 4.26 13 3.5Z'/></svg>",
+};
+const PLATFORM_IMG: Record<string, any> = {
+  windows: require('../../assets/images/w.jpeg'),
+  android: require('../../assets/images/android.jpeg'),
+  apple: require('../../assets/images/os.jpeg'),
+};
+function PlatformLogo({ name }: { name: string }) {
+  if (PLATFORM_IMG[name]) return <Image source={PLATFORM_IMG[name]} style={{ width: 96, height: 72, alignSelf: 'center' }} resizeMode="contain" />;
+  if (Platform.OS === 'web') {
+    return <Image source={{ uri: 'data:image/svg+xml;utf8,' + encodeURIComponent(PLATFORM_SVG[name]) }} style={{ width: 44, height: 44 }} resizeMode="contain" />;
+  }
+  // على الجوال (Image لا يعرض SVG): شعار مرسوم بالمكوّنات
+  if (name === 'windows') {
+    return <View style={{ width: 40, height: 40, flexDirection: 'row', flexWrap: 'wrap', gap: 3 }}>{[0, 1, 2, 3].map((i) => <View key={i} style={{ width: 18.5, height: 18.5, backgroundColor: '#0078D4' }} />)}</View>;
+  }
+  if (name === 'android') {
+    return (
+      <View style={{ width: 44, height: 44, alignItems: 'center', justifyContent: 'flex-end' }}>
+        <View style={{ width: 34, height: 17, borderTopLeftRadius: 17, borderTopRightRadius: 17, backgroundColor: '#3DDC84' }} />
+        <View style={{ width: 34, height: 18, borderBottomLeftRadius: 6, borderBottomRightRadius: 6, backgroundColor: '#3DDC84', marginTop: 2 }} />
+      </View>
+    );
+  }
+  return <Text style={{ fontSize: 40, color: '#1D1D1F' }}>{'\uF8FF'}</Text>;
+}
+
 const fmtDate = (d: any) => {
   const dt = new Date(d);
   if (isNaN(dt.getTime())) return '';
   try { return dt.toLocaleDateString('ar-LY', { year: 'numeric', month: 'long', day: 'numeric' }); } catch { return dt.toDateString(); }
 };
 
-type Img = { id: string; title: string; category: string; source: any };
 type Props = {
-  activities?: any[]; books?: any[]; projects?: any[]; images?: Img[]; logo?: any; profile?: any;
+  categories?: any[]; logo?: any; profile?: any;
   resolveUrl?: (u: string) => string; onBack?: () => void; backLabel?: string;
 };
 
-function LibraryProfile({ activities = [], books = [], projects = [], images = [], logo, profile = {}, resolveUrl = (u: string) => u, onBack, backLabel = 'رجوع ↩' }: Props) {
-  activities = Array.isArray(activities) ? activities : [];
-  books = Array.isArray(books) ? books : [];
-  projects = Array.isArray(projects) ? projects : [];
+function LibraryProfile({ categories = [], logo, profile = {}, resolveUrl = (u: string) => u, onBack, backLabel = 'رجوع ↩' }: Props) {
+  categories = Array.isArray(categories) ? categories : [];
   const { width } = useWindowDimensions();
   const wide = width >= 820;
-  const [dept, setDept] = useState<string>('all');
-  const [lightbox, setLightbox] = useState<Img | null>(null);
+  // عدد أعمدة ثابت لتظهر الكتب جنباً إلى جنب (لا فوق بعضها)
+  const cols = width >= 1000 ? 4 : width >= 700 ? 3 : 2;
+  const tileW: any = `${(100 / cols) - 2}%`;
   const [activityImg, setActivityImg] = useState<string | null>(null);
-
-  const countBy = (list: any[], d: string) => list.filter((x) => x.Department === d).length;
-  const shownActs = useMemo(
-    () => activities.filter((a) => dept === 'all' || a.Department === dept),
-    [activities, dept],
-  );
 
   const open = (url: string) => Linking.openURL(url).catch(() => {});
 
@@ -157,18 +180,29 @@ function LibraryProfile({ activities = [], books = [], projects = [], images = [
           <Orbs />
           <View style={st.heroTop}>
             {onBack ? <GoldButton small variant="beige" label={backLabel} onPress={onBack} /> : <View />}
-            {logo ? <Image source={logo} style={st.logo} /> : null}
+            <View style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 9 }}>
+              <View style={{ alignItems: 'center', gap: 3 }}>
+                <Image source={require('../../assets/images/333.jpg')} style={st.logo} resizeMode="contain" />
+                <Text style={st.logoCaption}>الجامعة</Text>
+              </View>
+              <View style={{ alignItems: 'center', gap: 3 }}>
+                <Image source={require('../../assets/images/444.jpg')} style={st.logo} resizeMode="contain" />
+                <Text style={st.logoCaption}>الكلية</Text>
+              </View>
+              {logo ? <View style={{ alignItems: 'center', gap: 3 }}><Image source={logo} style={st.logo} resizeMode="contain" /><Text style={st.logoCaption}>المكتبة</Text></View> : null}
+            </View>
           </View>
           <Text style={st.heroKicker}>UNIVERSITY OF ZINTAN LIBRARY</Text>
-          <Text style={st.heroTitle}>{profile.library_title || 'مكتبة جامعة الزنتان'}</Text>
+          <Text style={st.heroTitle}>{profile.library_title || 'منظومة إدارة المكتبة'}</Text>
           <Text style={st.heroSub}>{profile.hero_subtitle || 'ليبيا · الجبل الغربي — معرفة مفتوحة لكل كليات الجامعة وأقسامها'}</Text>
           <View style={st.heroBtns}>
             <GoldButton variant="beige" label="🌐 زيارة موقع الجامعة" onPress={() => open(profile.website_url || UNIVERSITY_URL)} />
           </View>
+         
           <View style={st.stats}>
             {[
-              { n: PROFILE_DEPARTMENTS.length, l: 'قسماً علمياً' }, { n: books.length, l: 'كتاباً ومرجعاً' },
-              { n: projects.length, l: 'مشروع تخرج' }, { n: activities.length, l: 'نشاطاً وفعالية' },
+              { n: categories.length, l: 'قسماً في قاعدة البيانات' },
+              { n: '3', l: 'أنظمة تشغيل مدعومة' }, { n: '24/7', l: 'إمكانية الوصول للنظام' },
             ].map((s, i) => (
               <View key={i} style={st.stat}><Text style={st.statN}>{s.n}</Text><Text style={st.statL}>{s.l}</Text></View>
             ))}
@@ -199,6 +233,23 @@ function LibraryProfile({ activities = [], books = [], projects = [], images = [
         </View>
       </FadeUp>
 
+      <View style={st.card}>
+        <Text style={st.h2}>📱 يعمل على جميع الأنظمة</Text>
+        <Text style={st.p}>تتكيف الواجهة مع أحجام الشاشات المختلفة، ويمكن الوصول إلى المكتبة عبر متصفح الويب أو تطبيق Android وiOS.</Text>
+        <View style={st.platformRow}>
+          {[
+            { key: 'windows', title: 'Windows', text: 'أجهزة الكمبيوتر · متصفحات الويب الحديثة' },
+            { key: 'android', title: 'Android', text: 'الهواتف والأجهزة اللوحية' },
+            { key: 'apple', title: 'iOS', text: 'iPhone وiPad · تطبيق iOS' },
+          ].map((item) => (
+            <View key={item.key} style={[st.platformCard, !wide && { width: '100%' }]}>
+              <PlatformLogo name={item.key} />
+              <Text style={[st.achTitle, { textAlign: 'center', alignSelf: 'center' }]}>{item.title}</Text>
+              <Text style={[st.achText, { textAlign: 'center', alignSelf: 'center' }]}>{item.text}</Text>
+            </View>
+          ))}
+        </View>
+      </View>
       {/* ===== الإنجازات ===== */}
       <View style={st.card}>
         <Text style={st.h2}>🏆 إنجازات الجامعة والمكتبة</Text>
@@ -216,114 +267,24 @@ function LibraryProfile({ activities = [], books = [], projects = [], images = [
         </View>
       </View>
 
-      {/* ===== الأقسام + نشاط كل قسم ===== */}
-      <View style={st.card}>
-        <Text style={st.h2}>🔬 الأقسام العلمية وأنشطتها</Text>
-        <View style={st.grid}>
-          {PROFILE_DEPARTMENTS.map((d, i) => {
-            const active = dept === d;
-            return (
-              <FadeUp key={d} delay={i * 50} style={wide ? { width: '24%' } : { width: '48%' }}>
-                <Pressable onPress={() => setDept(active ? 'all' : d)} style={[st.deptCard, active && st.deptCardActive]}>
-                  <Text style={{ fontSize: 28 }}>{DEPT_ICON[d] || '🔬'}</Text>
-                  <Text style={[st.deptName, active && { color: '#fff' }]} numberOfLines={2}>{d}</Text>
-                  <Text style={[st.deptMeta, active && { color: '#FFF3D1' }]}>
-                    📚 {countBy(books, d)} · 🎓 {countBy(projects, d)} · 🏛️ {countBy(activities, d)}
-                  </Text>
-                </Pressable>
-              </FadeUp>
-            );
-          })}
-        </View>
-        {dept !== 'all' && (
-          <View style={{ flexDirection: 'row-reverse', marginTop: 12 }}>
-            <GoldButton small variant="beige" label="عرض أنشطة كل الأقسام ✕" onPress={() => setDept('all')} />
-          </View>
-        )}
-      </View>
-
-      {/* ===== الكتب والمراجع المتاحة للضيف ===== */}
-      <View style={st.card}>
-        <Text style={st.h2}>📚 الكتب والمراجع المتاحة ({books.length})</Text>
-        {books.length === 0 ? (
-          <View style={st.empty}><Text style={{ fontSize: 32 }}>📖</Text><Text style={st.emptyTxt}>لا توجد كتب منشورة للعرض حالياً</Text></View>
-        ) : (
-          <View style={{ gap: 10 }}>
-            {books.slice(0, 30).map((b: any, i: number) => (
-              <View key={b.id ?? i} style={{ flexDirection: 'row-reverse', gap: 12, alignItems: 'center', padding: 10, borderRadius: 16, backgroundColor: BEIGE_SOFT, borderWidth: 1, borderColor: BORDER }}>
-                {b.image_url ? <Image source={{ uri: resolveUrl(b.image_url) }} style={{ width: 76, height: 96, borderRadius: 10, backgroundColor: BEIGE }} resizeMode="cover" /> : <View style={{ width: 76, height: 96, borderRadius: 10, backgroundColor: BEIGE, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 30 }}>📘</Text></View>}
-                <View style={{ flex: 1, alignItems: 'flex-end' }}>
-                  <Text style={{ color: GOLD_DARK, fontWeight: '900', fontSize: 15, textAlign: 'right' }}>{b.Title || 'كتاب بدون عنوان'}</Text>
-                  <Text style={{ color: MUTED, fontSize: 13, textAlign: 'right', marginTop: 4 }}>{b.Author || 'المؤلف غير محدد'}</Text>
-                  <Text style={{ color: MUTED, fontSize: 12, textAlign: 'right', marginTop: 3 }}>{b.Department || 'قسم عام'} · تاريخ الإصدار: {b.PublicationDate || b.PublicationYear || 'غير محدد'}</Text>
-                </View>
+      {/* ===== أقسام المكتبة (بصور الأقسام الموجودة في النظام) ===== */}
+      {true ? (
+        <View style={st.card}>
+          <Text style={st.h2}>🗂️ الأقسام المسجلة في قاعدة البيانات ({categories.length})</Text>
+          {categories.length === 0 ? <Text style={st.p}>لا توجد أقسام مسجلة حالياً في قاعدة البيانات.</Text> : null}
+          <View style={{ flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 12, justifyContent: 'flex-start' }}>
+            {categories.map((c: any) => (
+              <View key={c.id} style={[st.catTile, { width: tileW }]}>
+                {c.image_url
+                  ? <Image source={{ uri: resolveUrl(c.image_url) }} style={st.catTileImg} resizeMode="cover" />
+                  : <View style={[st.catTileImg, { alignItems: 'center', justifyContent: 'center' }]}><Text style={{ fontSize: 34 }}>📚</Text></View>}
+                <Text numberOfLines={2} style={st.catTileName}>{c.Name}</Text>
+                <Text style={st.catTileCount}>قسم معتمد في النظام</Text>
               </View>
             ))}
-            {books.length > 30 ? <Text style={{ color: MUTED, textAlign: 'center', fontWeight: '700' }}>يُعرض أول 30 كتاباً في واجهة الضيف</Text> : null}
-          </View>
-        )}
-      </View>
-
-      {/* ===== مشاريع التخرج للضيف ===== */}
-      <View style={st.card}>
-        <Text style={st.h2}>🎓 مشاريع التخرج ({projects.length})</Text>
-        {projects.length === 0 ? <View style={st.empty}><Text style={{ fontSize: 30 }}>🎓</Text><Text style={st.emptyTxt}>لا توجد مشاريع منشورة حالياً</Text></View> : projects.slice(0, 20).map((p: any, i: number) => (
-          <View key={p.id ?? i} style={{ flexDirection: 'row-reverse', alignItems: 'center', gap: 12, padding: 10, marginBottom: 8, borderRadius: 14, backgroundColor: BEIGE_SOFT, borderWidth: 1, borderColor: BORDER }}>
-            {p.image_url ? <Image source={{ uri: resolveUrl(p.image_url) }} style={{ width: 66, height: 82, borderRadius: 9 }} resizeMode="cover" /> : <Text style={{ fontSize: 30 }}>🎓</Text>}
-            <View style={{ flex: 1 }}><Text style={{ color: GOLD_DARK, fontWeight: '900', textAlign: 'right' }}>{p.Title}</Text><Text style={{ color: MUTED, textAlign: 'right', marginTop: 4 }}>{p.Department || ''} {p.Year || ''}</Text></View>
-          </View>
-        ))}
-      </View>
-
-      {/* ===== الأنشطة ===== */}
-      <View style={st.card}>
-        <Text style={st.h2}>🎯 {dept === 'all' ? 'أنشطة وفعاليات المكتبة' : `أنشطة ${dept}`} ({shownActs.length})</Text>
-        {shownActs.length === 0 ? (
-          <View style={st.empty}><Text style={{ fontSize: 36 }}>🗓️</Text><Text style={st.emptyTxt}>لا توجد أنشطة منشورة هنا بعد</Text></View>
-        ) : (
-          <View style={{ gap: 12 }}>
-            {shownActs.map((a, i) => (
-              <FadeUp key={a.id ?? i} delay={Math.min(i, 6) * 70}>
-                <View style={[st.actCard, wide && { flexDirection: 'row-reverse' }]}>
-                  {a.image_url ? (
-                    <Pressable onPress={() => setActivityImg(resolveUrl(a.image_url))} style={[st.actImgWrap, wide && { width: 240 }]}>
-                      <Image source={{ uri: resolveUrl(a.image_url) }} style={st.actImg} resizeMode="cover" />
-                    </Pressable>
-                  ) : null}
-                  <View style={{ flex: 1, padding: 14 }}>
-                    <View style={st.badgeRow}>
-                      <View style={st.dateBadge}><Text style={st.dateTxt}>📅 {fmtDate(a.ActivityDate)}</Text></View>
-                      <View style={[st.dateBadge, { backgroundColor: '#FFF3D1' }]}><Text style={st.dateTxt}>{a.Department || 'نشاط عام'}</Text></View>
-                    </View>
-                    <Text style={st.actTitle}>{a.Title}</Text>
-                    {a.Description ? <Text style={st.p}>{a.Description}</Text> : null}
-                  </View>
-                </View>
-              </FadeUp>
-            ))}
-          </View>
-        )}
-      </View>
-
-      {/* ===== المعرض ===== */}
-      {images.length > 0 && (
-        <View style={st.card}>
-          <Text style={st.h2}>🖼️ معرض المكتبة والفعاليات</Text>
-          <View style={st.grid}>
-            {images.map((img, i) => (
-              <FadeUp key={img.id} delay={i * 70} style={wide ? { width: '32%' } : { width: '100%' }}>
-                <Pressable onPress={() => setLightbox(img)} style={st.gCard}>
-                  <Image source={img.source} style={st.gImg} resizeMode="cover" />
-                  <View style={{ padding: 10 }}>
-                    <Text style={st.gCat}>{img.category}</Text>
-                    <Text style={st.gTitle} numberOfLines={2}>{img.title}</Text>
-                  </View>
-                </Pressable>
-              </FadeUp>
-            ))}
           </View>
         </View>
-      )}
+      ) : null}
 
       {/* ===== تذييل ===== */}
       <View style={[st.card, { alignItems: 'center' }]}>
@@ -332,13 +293,11 @@ function LibraryProfile({ activities = [], books = [], projects = [], images = [
         <GoldButton label={`${UNIVERSITY_URL.replace('https://', '')} ↗`} onPress={() => open(profile.website_url || UNIVERSITY_URL)} />
       </View>
 
-      <Modal visible={!!lightbox || !!activityImg} transparent animationType="fade" onRequestClose={() => { setLightbox(null); setActivityImg(null); }}>
-        <Pressable style={st.lbOverlay} onPress={() => { setLightbox(null); setActivityImg(null); }}>
+      <Modal visible={!!activityImg} transparent animationType="fade" onRequestClose={() => setActivityImg(null)}>
+        <Pressable style={st.lbOverlay} onPress={() => setActivityImg(null)}>
           <View style={st.lbBox}>
-            {lightbox ? <Image source={lightbox.source} style={st.lbImg} resizeMode="contain" /> : null}
             {activityImg ? <Image source={{ uri: activityImg }} style={st.lbImg} resizeMode="contain" /> : null}
-            {lightbox ? <Text style={st.gTitle}>{lightbox.title}</Text> : null}
-            <View style={{ marginTop: 12 }}><GoldButton small label="إغلاق ✕" onPress={() => { setLightbox(null); setActivityImg(null); }} /></View>
+            <View style={{ marginTop: 12 }}><GoldButton small label="إغلاق ✕" onPress={() => setActivityImg(null)} /></View>
           </View>
         </Pressable>
       </Modal>
@@ -347,49 +306,59 @@ function LibraryProfile({ activities = [], books = [], projects = [], images = [
 }
 
 const st = StyleSheet.create({
-  hero: { backgroundColor: GOLD, borderRadius: 28, padding: 22, overflow: 'hidden', borderWidth: 1, borderColor: 'rgba(255,248,225,0.6)',
-    shadowColor: '#8A6420', shadowOpacity: 0.25, shadowRadius: 16, shadowOffset: { width: 0, height: 8 }, elevation: 6 },
+  hero: { backgroundColor: '#F6EFE2', borderRadius: 28, padding: 22, overflow: 'hidden', borderWidth: 1, borderColor: '#D4B46A',
+    shadowColor: '#8A6420', shadowOpacity: 0.1, shadowRadius: 16, shadowOffset: { width: 0, height: 8 }, elevation: 3 },
   heroTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  logo: { width: 64, height: 64, borderRadius: 32, borderWidth: 2, borderColor: '#FFF3D1' },
-  heroKicker: { color: '#FFF3D1', fontSize: 13, fontWeight: '800', letterSpacing: 2, textAlign: 'right', marginTop: 12 },
-  heroTitle: { color: '#fff', fontSize: 32, fontWeight: '900', textAlign: 'right', marginTop: 4 },
-  heroSub: { color: '#FFF0C4', fontSize: 15, textAlign: 'right', marginTop: 6, lineHeight: 20 },
+  logo: { width: 58, height: 58, borderRadius: 29, borderWidth: 1.5, borderColor: '#D6B76D', backgroundColor: '#FFFFFF' },
+  logoCaption: { color: '#6B4E1E', fontSize: 11, fontWeight: '800' },
+  heroKicker: { color: '#8A6A33', fontSize: 15, fontWeight: '800', letterSpacing: 2, textAlign: 'right', marginTop: 12 },
+  heroTitle: { color: '#382D20', fontSize: 32, fontWeight: '900', textAlign: 'right', marginTop: 4 },
+  heroSub: { color: '#6B5D49', fontSize: 17, textAlign: 'right', marginTop: 6, lineHeight: 20 },
   heroBtns: { flexDirection: 'row-reverse', gap: 10, marginTop: 16, flexWrap: 'wrap' },
   stats: { flexDirection: 'row-reverse', gap: 10, marginTop: 18, flexWrap: 'wrap' },
-  stat: { flexGrow: 1, flexBasis: 110, backgroundColor: 'rgba(255,255,255,0.18)', borderRadius: 16, paddingVertical: 12, alignItems: 'center', borderWidth: 1, borderColor: 'rgba(255,255,255,0.3)' },
-  statN: { color: '#fff', fontSize: 26, fontWeight: '900' },
-  statL: { color: '#FFF3D1', fontSize: 13, fontWeight: 'bold', marginTop: 2 },
+  stat: { flexGrow: 1, flexBasis: 110, backgroundColor: '#FFFFFF', borderRadius: 16, paddingVertical: 12, alignItems: 'center', borderWidth: 1, borderColor: '#D4B46A' },
+  statN: { color: '#6B4E1E', fontSize: 26, fontWeight: '900' },
+  statL: { color: '#6B5D49', fontSize: 15, fontWeight: 'bold', marginTop: 2 },
 
-  card: { backgroundColor: 'rgba(255,255,255,0.85)', borderRadius: 24, padding: 20, borderWidth: 1, borderColor: BORDER },
-  h2: { fontSize: 19, fontWeight: '900', color: GOLD_DARK, textAlign: 'right', marginBottom: 12 },
-  p: { fontSize: 15, color: TEXT, lineHeight: 23, textAlign: 'right', marginBottom: 8 },
+  card: { backgroundColor: '#FCF9F3', borderRadius: 24, padding: 20, borderWidth: 1.25, borderColor: BORDER, shadowColor: '#8A6420', shadowOpacity: 0.08, shadowRadius: 10, shadowOffset: { width: 0, height: 4 } },
+  h2: { fontSize: 21, fontWeight: '900', color: GOLD_DARK, textAlign: 'right', marginBottom: 12 },
+  p: { fontSize: 17, color: TEXT, lineHeight: 23, textAlign: 'right', marginBottom: 8 },
   b: { fontWeight: '900', color: GOLD_DARK },
   grid: { flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 12 },
+  platformRow: { flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 12 },
+  platformCard: { width: '32%', minWidth: 190, flexGrow: 1, backgroundColor: BEIGE_SOFT, borderRadius: 18, padding: 14, borderWidth: 1, borderColor: BORDER, alignItems: 'flex-end' },
 
   achCard: { backgroundColor: BEIGE_SOFT, borderRadius: 18, padding: 14, borderWidth: 1, borderColor: BORDER, alignItems: 'flex-end' },
-  achIcon: { width: 48, height: 48, borderRadius: 24, backgroundColor: '#FFF3D1', alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
-  achTitle: { fontSize: 16, fontWeight: '900', color: GOLD_DARK, textAlign: 'right' },
-  achText: { fontSize: 14, color: TEXT, lineHeight: 20, textAlign: 'right', marginTop: 4 },
+  achIcon: { width: 48, height: 48, borderRadius: 24, backgroundColor: '#F1E5CC', alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
+  achTitle: { fontSize: 18, fontWeight: '900', color: GOLD_DARK, textAlign: 'right' },
+  achText: { fontSize: 16, color: TEXT, lineHeight: 20, textAlign: 'right', marginTop: 4 },
 
   deptCard: { backgroundColor: BEIGE_SOFT, borderRadius: 18, padding: 12, borderWidth: 1, borderColor: BORDER, alignItems: 'center', gap: 6 },
-  deptCardActive: { backgroundColor: GOLD, borderColor: GOLD_LIGHT, shadowColor: '#8A6420', shadowOpacity: 0.3, shadowRadius: 8, elevation: 4 },
-  deptName: { fontSize: 14, fontWeight: '900', color: GOLD_DARK, textAlign: 'center' },
-  deptMeta: { fontSize: 12, color: MUTED, fontWeight: 'bold' },
+  deptCardActive: { backgroundColor: '#F1E5CC', borderColor: '#C9A24A', shadowColor: '#8A6420', shadowOpacity: 0.3, shadowRadius: 8, elevation: 4 },
+  deptLogo: { width: 52, height: 52, borderRadius: 26, backgroundColor: '#F1E5CC', borderWidth: 1.5, borderColor: '#D6B76D', alignItems: 'center', justifyContent: 'center' },
+  deptName2: { fontSize: 19, fontWeight: '900', color: GOLD_DARK, textAlign: 'right' },
+  deptName: { fontSize: 16, fontWeight: '900', color: GOLD_DARK, textAlign: 'center' },
+  deptMeta: { fontSize: 14, color: MUTED, fontWeight: 'bold' },
 
   actCard: { backgroundColor: BEIGE_SOFT, borderRadius: 20, overflow: 'hidden', borderWidth: 1, borderColor: BORDER },
   actImgWrap: { width: '100%', height: 190 },
   actImg: { width: '100%', height: '100%' },
-  actTitle: { fontSize: 17, fontWeight: '900', color: GOLD_DARK, textAlign: 'right', marginVertical: 6 },
+  actTitle: { fontSize: 19, fontWeight: '900', color: GOLD_DARK, textAlign: 'right', marginVertical: 6 },
   badgeRow: { flexDirection: 'row-reverse', gap: 8, flexWrap: 'wrap' },
   dateBadge: { backgroundColor: BEIGE, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 3, borderWidth: 1, borderColor: BORDER },
-  dateTxt: { fontSize: 12, fontWeight: 'bold', color: GOLD_DARK },
+  dateTxt: { fontSize: 14, fontWeight: 'bold', color: GOLD_DARK },
   empty: { alignItems: 'center', padding: 24, gap: 8 },
-  emptyTxt: { color: MUTED, fontWeight: 'bold', fontSize: 15 },
+  emptyTxt: { color: MUTED, fontWeight: 'bold', fontSize: 17 },
 
   gCard: { backgroundColor: '#fff', borderRadius: 18, overflow: 'hidden', borderWidth: 1, borderColor: BORDER },
   gImg: { width: '100%', height: 190, backgroundColor: BEIGE },
-  gCat: { fontSize: 12, fontWeight: 'bold', color: GOLD, textAlign: 'right' },
-  gTitle: { fontSize: 15, fontWeight: '900', color: GOLD_DARK, textAlign: 'right', marginTop: 2 },
+  gCat: { fontSize: 14, fontWeight: 'bold', color: GOLD, textAlign: 'right' },
+  gTitle: { fontSize: 17, fontWeight: '900', color: GOLD_DARK, textAlign: 'right', marginTop: 2 },
+
+  catTile: { backgroundColor: BEIGE_SOFT, borderRadius: 16, padding: 8, borderWidth: 1, borderColor: '#D4B46A', alignItems: 'center' },
+  catTileImg: { width: '100%', height: 110, borderRadius: 12, backgroundColor: '#EBE1CF' },
+  catTileName: { fontSize: 16, fontWeight: '900', color: GOLD_DARK, textAlign: 'center', marginTop: 6, minHeight: 40 },
+  catTileCount: { fontSize: 13, color: MUTED, fontWeight: 'bold' },
 
   lbOverlay: { flex: 1, backgroundColor: 'rgba(40,28,15,0.8)', alignItems: 'center', justifyContent: 'center', padding: 18 },
   lbBox: { width: '100%', maxWidth: 900, backgroundColor: '#fff', borderRadius: 22, padding: 16, alignItems: 'center' },
@@ -397,15 +366,8 @@ const st = StyleSheet.create({
 });
 
 // ============ الصفحة: تجلب البيانات بنفسها ثم تعرض المكوّن ============
-const getServerHost = () => {
-  if (Platform.OS === 'web' && typeof window !== 'undefined') return window.location.hostname || '127.0.0.1';
-  const c = Constants as any;
-  const hostValue = c.expoConfig?.hostUri || c.expoConfig?.debuggerHost || c.manifest?.debuggerHost || c.manifest2?.extra?.expoClient?.hostUri || '';
-  return String(hostValue).split(':')[0] || '127.0.0.1';
-};
-const HOST = getServerHost();
-const SERVER_URL = `http://${HOST}:5000`;
-const API = `${SERVER_URL}/api`;
+const SERVER_URL = SHARED_SERVER_URL;
+const API = SHARED_API_BASE_URL;
 
 const resolveServerUrl = (url: string) => {
   if (!url) return '';
@@ -417,27 +379,35 @@ const resolveServerUrl = (url: string) => {
 
 export default function AboutScreen() {
   const router = useRouter();
-  const [activities, setActivities] = useState<any[]>([]);
-  const [books, setBooks] = useState<any[]>([]);
-  const [projects, setProjects] = useState<any[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [loadError, setLoadError] = useState('');
+  const [categories, setCategories] = useState<any[]>([]);
+  const [categoriesError, setCategoriesError] = useState('');
   const [libraryProfile, setLibraryProfile] = useState<any>({});
 
   const loadGuestData = useCallback(async () => {
-    setLoading(true); setLoadError('');
-    try {
-      const [a, b, p, lp] = await Promise.all([
-        fetch(`${API}/activities`), fetch(`${API}/books`), fetch(`${API}/projects`), fetch(`${API}/public/library-profile`),
-      ]);
-      if (!a.ok || !b.ok || !p.ok) throw new Error('تعذر تحميل بيانات المكتبة من الخادم.');
-      const [aj, bj, pj] = await Promise.all([a.json(), b.json(), p.json()]);
-      if (lp.ok) setLibraryProfile(await lp.json());
-      setActivities(Array.isArray(aj) ? aj : []);
-      setBooks(Array.isArray(bj) ? bj : []);
-      setProjects(Array.isArray(pj) ? pj : []);
-    } catch (e: any) { setLoadError(e?.message || 'تعذر الاتصال بالخادم.'); }
-    finally { setLoading(false); }
+    // صفحة الضيف تعريفية فقط: لا تطلب قوائم الكتب أو المشاريع حتى لا تفشل
+    // الصفحة بسبب مسارات لا تحتاجها الواجهة العامة.
+    const [profileResult, categoriesResult] = await Promise.allSettled([
+      fetch(`${API}/public/library-profile`),
+      fetch(`${API}/categories`),
+    ]);
+
+    if (profileResult.status === 'fulfilled' && profileResult.value.ok) {
+      try { setLibraryProfile(await profileResult.value.json()); } catch { setLibraryProfile({}); }
+    }
+
+    if (categoriesResult.status === 'fulfilled' && categoriesResult.value.ok) {
+      try {
+        const data = await categoriesResult.value.json();
+        setCategories(Array.isArray(data) ? data : []);
+        setCategoriesError('');
+      } catch {
+        setCategories([]);
+        setCategoriesError('تعذر قراءة الأقسام من قاعدة البيانات.');
+      }
+    } else {
+      setCategories([]);
+      setCategoriesError('تعذر تحميل الأقسام من قاعدة البيانات؛ تحقق من تشغيل الخادم.');
+    }
   }, []);
 
   useFocusEffect(useCallback(() => { loadGuestData(); }, [loadGuestData]));
@@ -447,13 +417,8 @@ export default function AboutScreen() {
     <SafeAreaView style={{ flex: 1, backgroundColor: BEIGE }}>
       <Stack.Screen options={{ headerShown: false }} />
       <ScrollView contentContainerStyle={{ padding: Platform.OS === 'web' ? 24 : 14, paddingBottom: 40 }}>
-        {loadError ? (
-          <View style={{ backgroundColor: '#FFF3D1', borderColor: BORDER, borderWidth: 1, borderRadius: 16, padding: 14, marginBottom: 14, alignItems: 'center', gap: 8 }}>
-            <Text style={{ color: TEXT, textAlign: 'center', fontWeight: '700' }}>{loadError} تأكد من تشغيل خادم Python واتصال الجهاز بنفس الشبكة.</Text>
-            <GoldButton small label={loading ? 'جاري إعادة المحاولة...' : 'إعادة تحميل بيانات المكتبة'} onPress={loadGuestData} />
-          </View>
-        ) : null}
-        <LibraryProfile activities={activities} books={books} projects={projects} profile={libraryProfile} resolveUrl={resolveServerUrl} onBack={goBack} />
+        <LibraryProfile categories={categories} logo={require('../../assets/images/مكتبة .png')} profile={libraryProfile} resolveUrl={resolveServerUrl} onBack={goBack} />
+        {categoriesError ? <Text style={{ color: MUTED, textAlign: 'center', marginTop: 12, fontSize: 13 }}>{categoriesError}</Text> : null}
       </ScrollView>
     </SafeAreaView>
   );
